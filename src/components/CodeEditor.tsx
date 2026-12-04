@@ -87,6 +87,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [activeFile]
   );
 
+  const inlineCompletion = useMemo(() => {
+    if (!activeFile || !isEditorFocused) return null;
+    const cursor = Math.min(cursorOffset, activeFile.content.length);
+    const lineStart = activeFile.content.lastIndexOf('\n', cursor - 1) + 1;
+    const lineEndOffset = activeFile.content.indexOf('\n', cursor);
+    const lineEnd = lineEndOffset < 0 ? activeFile.content.length : lineEndOffset;
+    if (cursor !== lineEnd) return null;
+    const prefix = activeFile.content.slice(lineStart, cursor).match(/[A-Za-z_$][\w$]*$/)?.[0];
+    if (!prefix || prefix.length < 2) return null;
+    const candidate = Array.from(
+      activeFile.content.matchAll(/[A-Za-z_$][\w$]*/g),
+      (match) => match[0]
+    ).find((word) => word.length > prefix.length && word.startsWith(prefix));
+    return candidate?.slice(prefix.length) ?? null;
+  }, [activeFile, cursorOffset, isEditorFocused]);
+
   const fileDiagnostics = useMemo(
     () =>
       activeFile
@@ -185,6 +201,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       e.preventDefault();
       const start = ta.selectionStart;
       const end = ta.selectionEnd;
+      if (inlineCompletion) {
+        const updated =
+          activeFile.content.slice(0, start) +
+          inlineCompletion +
+          activeFile.content.slice(end);
+        onChangeContent(activeFile.path, updated);
+        requestAnimationFrame(() => {
+          ta.selectionStart = ta.selectionEnd = start + inlineCompletion.length;
+          setCursorOffset(start + inlineCompletion.length);
+        });
+        return;
+      }
       const updated =
         activeFile.content.slice(0, start) + '    ' + activeFile.content.slice(end);
       onChangeContent(activeFile.path, updated);
@@ -433,7 +461,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                           : ''
                     }`}
                   >
-                    {tokens.length === 0 ? (
+                    {inlineCompletion && isActive ? (
+                      <>
+                        {tokenizeLine(line.slice(0, cursorOffset - lineOffset), activeFile.language).map((token, tokenIndex) => (
+                          <span key={`prefix-${tokenIndex}`} style={{ color: token.color }}>{token.text}</span>
+                        ))}
+                        <span title="Tab to accept" className="text-[#666666]">{inlineCompletion}</span>
+                      </>
+                    ) : tokens.length === 0 ? (
                       ' '
                     ) : lineHasBracket && bracketPair ? (
                       renderLineWithBrackets(

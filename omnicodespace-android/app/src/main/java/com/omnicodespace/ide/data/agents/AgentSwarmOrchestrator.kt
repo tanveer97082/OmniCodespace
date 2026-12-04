@@ -64,7 +64,8 @@ class AgentSwarmOrchestrator @Inject constructor(
         modelId: String,
         userGoal: String,
         activeFileRelPath: String?,
-        terminalSessionManager: TerminalSessionManager?
+        terminalSessionManager: TerminalSessionManager?,
+        requestCommandApproval: suspend (String) -> Boolean
     ): Flow<AgentStepEvent> = flow {
         val cleanEndpoint = normalizeCompletionsUrl(endpointUrl)
         val effectiveModel = modelId.ifBlank { "huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated" }
@@ -200,6 +201,11 @@ class AgentSwarmOrchestrator @Inject constructor(
 
         if (terminalSessionManager != null && buildCmd.isNotBlank()) {
             for (attempt in 1..maxHealAttempts) {
+                if (!requestCommandApproval(buildCmd)) {
+                    lastExitCode = 126
+                    lastStderr = "Terminal command denied by user."
+                    break
+                }
                 val execResult = runVerificationCommand(terminalSessionManager, stageReport.shadowDir, buildCmd)
                 lastExitCode = execResult.exitCode
                 lastStderr = execResult.stderr

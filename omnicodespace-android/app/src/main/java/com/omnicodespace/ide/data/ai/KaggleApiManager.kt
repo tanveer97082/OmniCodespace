@@ -62,6 +62,7 @@ class KaggleApiManager @Inject constructor(
     }
 
     private fun kernelSlug(username: String): String = "$username/omnicodespace-ai-bridge"
+    private fun fineTuneKernelSlug(username: String): String = "$username/omnicodespace-qwen-lora"
 
     suspend fun pushAndStartWorker(
         accelerator: Accelerator,
@@ -117,6 +118,148 @@ class KaggleApiManager @Inject constructor(
                     error("Kaggle Push HTTP ${res.code}: $body")
                 }
                 "Pushed ${kernelSlug(username)} on ${accelerator.label}. Booting container & Cloudflare tunnel..."
+            }
+        }
+    }
+
+    suspend fun pushFineTuneTrainingJob(
+        datasetJsonl: String,
+        accelerator: Accelerator
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(datasetJsonl.isNotBlank()) { "The JSONL fine-tuning dataset is empty." }
+            require(datasetJsonl.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024) {
+                "The Kaggle kernel payload supports datasets up to 4 MiB. Export a smaller JSONL dataset."
+            }
+            val username = secretsVault.getSecret(SecretsVaultManager.KEY_KAGGLE_USERNAME)
+                ?: error("Set KAGGLE_USERNAME in Encrypted Secrets Vault first.")
+            val encodedDataset = Base64.encodeToString(
+                datasetJsonl.toByteArray(Charsets.UTF_8),
+                Base64.NO_WRAP
+            )
+            val trainingScript = """
+                import base64
+                import json
+                import subprocess
+                import sys
+
+                DATASET_B64 = "$encodedDataset"
+                with open("/kaggle/working/accepted-edits.jsonl", "wb") as dataset_file:
+                    dataset_file.write(base64.b64decode(DATASET_B64))
+
+                subprocess.check_call([
+                    sys.executable, "-m", "pip", "install", "-q",
+                    "transformers", "datasets", "peft", "accelerate", "bitsandbytes"
+                ])
+
+                import torch
+                from datasets import load_dataset
+                from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+                from transformers import (
+                    AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig,
+                    DataCollatorForLanguageModeling, Trainer, TrainingArguments
+                )
+
+                MODEL_ID = "Qwen/Qwen2.5-Coder-32B-Instruct"
+                USE_CUDA = torch.cuda.is_available()
+                if USE_CUDA:
+                    quant_config = BitsAndBytesConfig(
+                        load_in_4bit=True,
+                        bnb_4bit_quant_type="nf4",
+                        bnb_4bit_compute_dtype=torch.float16,
+                        bnb_4bit_use_double_quant=True
+                    )
+                    model = AutoModelForCausalLM.from_pretrained(
+                        MODEL_ID, quantization_config=quant_config, device_map="auto"
+                    )
+                    model = prepare_model_for_kbit_training(model)
+                else:
+                    model = AutoModelForCausalLM.from_pretrained(
+                        MODEL_ID, torch_dtype=torch.bfloat16
+                    )
+
+                tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+                if tokenizer.pad_token is None:
+                    tokenizer.pad_token = tokenizer.eos_token
+                lora_config = LoraConfig(
+                    r=8, lora_alpha=16, lora_dropout=0.05, bias="none",
+                    task_type="CAUSAL_LM",
+                    target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+                )
+                model = get_peft_model(model, lora_config)
+                dataset = load_dataset("json", data_files="/kaggle/working/accepted-edits.jsonl", split="train")
+
+                def to_text(row):
+                    context = json.dumps(row.get("input", {}), ensure_ascii=False)
+                    return {"text": "### Instruction\\n" + row.get("instruction", "") + "\\n### Context\\n" + context + "\\n### Response\\n" + row.get("output", "")}
+
+                dataset = dataset.map(to_text)
+
+                def tokenize(row):
+                    return tokenizer(row["text"], truncation=True, max_length=1024)
+
+                tokenized = dataset.map(tokenize, remove_columns=dataset.column_names)
+                training_args = TrainingArguments(
+                    output_dir="/kaggle/working/omni-lora",
+                    num_train_epochs=1,
+                    per_device_train_batch_size=1,
+                    gradient_accumulation_steps=4,
+                    learning_rate=2e-4,
+                    logging_steps=5,
+                    save_strategy="no",
+                    report_to="none",
+                    fp16=USE_CUDA,
+                    bf16=not USE_CUDA
+                )
+                trainer = Trainer(
+                    model=model,
+                    args=training_args,
+                    train_dataset=tokenized,
+                    data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False)
+                )
+                trainer.train()
+                model.save_pretrained("/kaggle/working/omni-lora-adapter")
+                tokenizer.save_pretrained("/kaggle/working/omni-lora-adapter")
+                print("LoRA adapter saved to /kaggle/working/omni-lora-adapter")
+            """.trimIndent()
+
+            val payload = JSONObject().apply {
+                put("slug", fineTuneKernelSlug(username))
+                put("title", "OmniCodespace Qwen LoRA Fine-Tuning")
+                put("language", "python")
+                put("kernelType", "script")
+                put("isPrivate", true)
+                put("enableGpu", accelerator.enableGpu)
+                put("enableTpu", accelerator.enableTpu)
+                put("enableInternet", true)
+                put("text", trainingScript)
+            }.toString()
+            val request = Request.Builder()
+                .url("https://www.kaggle.com/api/v1/kernels/push")
+                .header("Authorization", basicAuthHeader())
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error("Kaggle fine-tuning push HTTP ${response.code}: $body")
+                "Fine-tuning kernel ${fineTuneKernelSlug(username)} dispatched on ${accelerator.label}."
+            }
+        }
+    }
+
+    suspend fun fetchFineTuneStatus(): Result<KaggleKernelStatus> = withContext(Dispatchers.IO) {
+        runCatching {
+            val username = secretsVault.getSecret(SecretsVaultManager.KEY_KAGGLE_USERNAME)
+                ?: error("KAGGLE_USERNAME missing.")
+            val request = Request.Builder()
+                .url("https://www.kaggle.com/api/v1/kernels/status?userName=$username&kernelSlug=omnicodespace-qwen-lora")
+                .header("Authorization", basicAuthHeader())
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error("Kaggle fine-tuning status HTTP ${response.code}: $body")
+                json.decodeFromString<KaggleKernelStatus>(body)
             }
         }
     }

@@ -1,20 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
-  Code2,
-  Maximize2,
-  Minimize2,
   Minus,
+  Settings,
   Send,
   Sparkles,
-  Terminal,
   X,
 } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
 import { detectLanguage, tokenizeLine } from '../utils/syntaxHighlight';
 
 export type FloatingAiMode = 'Chat' | 'Write Code' | 'Fix Error' | 'Auto-Run';
-export type AiContextScope = '@CurrentFile' | '@WholeRepo';
+export type AiContextScope = '@file' | '@workspace' | '@terminal';
 
 interface CodeSegment {
   type: 'text' | 'code';
@@ -37,6 +34,9 @@ interface FloatingAiWorkerProps {
   onOpenChange: (open: boolean) => void;
   onApplyToEditor: (code: string) => void;
   onRunInTerminal: (command: string) => void;
+  pendingTerminalCommand: string | null;
+  onAllowTerminalCommand: (alwaysForSession: boolean) => void;
+  onDenyTerminalCommand: () => void;
 }
 
 const MODES: FloatingAiMode[] = ['Chat', 'Write Code', 'Fix Error', 'Auto-Run'];
@@ -87,6 +87,9 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
   onOpenChange,
   onApplyToEditor,
   onRunInTerminal,
+  pendingTerminalCommand,
+  onAllowTerminalCommand,
+  onDenyTerminalCommand,
 }) => {
   // Draggable Mini-Pill with snap-to-edge behavior
   const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(null);
@@ -100,14 +103,17 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
   } | null>(null);
 
   // Draggable & Resizable Floating Window + Half-Screen / Expand Toggle
-  const [halfScreen, setHalfScreen] = useState(false);
   const [winRect, setWinRect] = useState({ x: 20, y: 56, width: 390, height: 430 });
+  const [showFineTuneConfig, setShowFineTuneConfig] = useState(false);
+  const [adapterModelId, setAdapterModelId] = useState('Qwen2.5-Coder-32B');
+  const [fineTuneAccelerator, setFineTuneAccelerator] = useState('GPU T4 x2 · QLoRA');
+  const [acceptedEdits, setAcceptedEdits] = useState<Array<{ file: string; input: string; output: string }>>([]);
   const dragModeRef = useRef<'move' | 'resize' | null>(null);
   const dragStartRef = useRef({ mx: 0, my: 0, x: 0, y: 0, w: 0, h: 0 });
 
   // Conversational Chat & Code Writer State
   const [mode, setMode] = useState<FloatingAiMode>('Write Code');
-  const [scope, setScope] = useState<AiContextScope>('@CurrentFile');
+  const [scope, setScope] = useState<AiContextScope>('@file');
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -116,7 +122,7 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
       id: 'welcome-1',
       role: 'assistant',
       mode: 'Chat',
-      scope: '@CurrentFile',
+      scope: '@file',
       content:
         'Connected to Qwen2.5-Coder-32B bridge. Choose a mode below or ask me to write, debug, or execute code.\n\n```kotlin\n// Quick helper ready to apply directly to your active file\nfun verifyOmniRuntime(): String = "OmniCodespace ARM64 Ready"\n```',
     },
@@ -209,24 +215,44 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
     const text = input.trim();
     if (!text || streaming) return;
 
+    const slashCommand = text.match(/^\/(explain|fix|tests|optimize|commit)\b\s*/i);
+    const mention = text.match(/@(workspace|file|terminal)\b/i)?.[0].toLowerCase() as
+      | AiContextScope
+      | undefined;
+    const activeScope = mention ?? scope;
+    const slashIntent = slashCommand?.[1].toLowerCase();
+    const activeMode: FloatingAiMode = slashIntent
+      ? slashIntent === 'fix'
+        ? 'Fix Error'
+        : slashIntent === 'explain' || slashIntent === 'commit'
+          ? 'Chat'
+          : 'Write Code'
+      : mode;
+    const requestText = slashCommand
+      ? `${slashIntent}: ${text.slice(slashCommand[0].length).trim()}`
+      : text;
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
-      mode,
-      scope,
+      mode: activeMode,
+      scope: activeScope,
       content: text,
     };
     const replyId = `a-${Date.now() + 1}`;
     const fileName = activeFile?.path.split('/').pop() || 'WorkspaceActivity.kt';
     const scopeSummary =
-      scope === '@WholeRepo' ? `whole repo (${totalFileCount} files)` : fileName;
+      activeScope === '@workspace'
+        ? `whole repo (${totalFileCount} files)`
+        : activeScope === '@terminal'
+          ? 'terminal context'
+          : fileName;
 
     const replyBody =
-      mode === 'Auto-Run'
+      activeMode === 'Auto-Run'
         ? `Executing automated command against ${scopeSummary}:\n\n\`\`\`bash\ngradle assembleDebug && git status\n\`\`\``
-        : mode === 'Fix Error'
-          ? `Analyzed ${scopeSummary} for "${text}". Apply the corrected block below:\n\n\`\`\`kotlin\n// Fixed via Qwen2.5-Coder-32B (${scope})\nfun resolveDiagnosticFix() {\n    // Verified clean compilation path for ${fileName}\n    println("Diagnostic resolved: ${text.replace(/"/g, '\\"')}")\n}\n\`\`\``
-          : mode === 'Chat'
+        : activeMode === 'Fix Error'
+          ? `Analyzed ${scopeSummary} for "${requestText}". Apply the corrected block below:\n\n\`\`\`kotlin\n// Fixed via Qwen2.5-Coder-32B (${activeScope})\nfun resolveDiagnosticFix() {\n    // Verified clean compilation path for ${fileName}\n    println("Diagnostic resolved: ${requestText.replace(/"/g, '\\"')}")\n}\n\`\`\``
+          : activeMode === 'Chat'
             ? `Based on ${scopeSummary}: "${text}" can be cleanly structured without extra UI chrome. Example snippet:\n\n\`\`\`kotlin\n// Qwen2.5-Coder-32B recommendation for ${fileName}\nval omniConfig = mapOf("scope" to "${scope}", "status" to "optimized")\n\`\`\``
             : `Generated implementation for ${scopeSummary}:\n\n\`\`\`kotlin\n// [Qwen2.5-Coder-32B · Write Code] ${text}\nclass GeneratedFeatureHandler {\n    fun run(input: String): String = "[OmniCodespace] $input"\n}\n\`\`\``;
 
@@ -235,7 +261,7 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
     setMessages((prev) => [
       ...prev,
       userMsg,
-      { id: replyId, role: 'assistant', mode, scope, content: '' },
+      { id: replyId, role: 'assistant', mode: activeMode, scope: activeScope, content: '' },
     ]);
 
     let cursor = 0;
@@ -248,7 +274,7 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
       if (cursor >= replyBody.length) {
         window.clearInterval(timer);
         setStreaming(false);
-        if (mode === 'Auto-Run') {
+        if (activeMode === 'Auto-Run') {
           onRunInTerminal('gradle assembleDebug');
         }
       }
@@ -291,27 +317,17 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
       {/* Optimized Floating AI Chat & Code Writer Window */}
       {isOpen && (
         <div
-          style={
-            halfScreen
-              ? {
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: '52vh',
-                }
-              : {
-                  left: `${winRect.x}px`,
-                  top: `${winRect.y}px`,
-                  width: `${winRect.width}px`,
-                  height: `${winRect.height}px`,
-                }
-          }
+          style={{
+            left: `${winRect.x}px`,
+            top: `${winRect.y}px`,
+            width: `${winRect.width}px`,
+            height: `${winRect.height}px`,
+          }}
           className="fixed z-40 bg-[#000000] border border-[#FFFFFF] shadow-2xl flex flex-col overflow-hidden font-mono"
         >
-          {/* Compact Header: Model Status + Minimize (—), Expand/Half-Screen, Close (×) */}
+          {/* Minimal model, fine-tuning, minimize, and close controls */}
           <div
             onPointerDown={(e) => {
-              if (halfScreen) return;
               dragModeRef.current = 'move';
               dragStartRef.current = {
                 mx: e.clientX,
@@ -325,12 +341,8 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
             className="flex items-center justify-between h-9 px-2.5 bg-[#121212] border-b border-[#2A2A2A] cursor-move select-none shrink-0"
           >
             <div className="flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-[#DCDCAA] shrink-0" />
               <span className="text-[11px] font-bold text-[#FFFFFF] truncate">
                 Qwen2.5-Coder-32B
-              </span>
-              <span className="text-[10px] text-[#4EC9B0] shrink-0">
-                • {streaming ? 'Streaming' : 'Ready'}
               </span>
             </div>
 
@@ -340,29 +352,21 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
             >
               <button
                 type="button"
+                title="Fine-Tune / LoRA Config"
+                aria-label="Fine-Tune / LoRA Config"
+                onClick={() => setShowFineTuneConfig((value) => !value)}
+                className="w-6 h-6 flex items-center justify-center border border-[#2A2A2A] hover:border-[#FFFFFF] text-[#CCCCCC] hover:text-[#FFFFFF]"
+              >
+                <Settings className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
                 title="Minimize to Pill"
                 aria-label="Minimize AI Worker"
                 onClick={() => onOpenChange(false)}
                 className="w-6 h-6 flex items-center justify-center border border-[#2A2A2A] hover:border-[#FFFFFF] text-[#CCCCCC] hover:text-[#FFFFFF]"
               >
                 <Minus className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                title={halfScreen ? 'Float Window' : 'Expand Half-Screen'}
-                aria-label="Toggle Half-Screen"
-                onClick={() => setHalfScreen((v) => !v)}
-                className={`w-6 h-6 flex items-center justify-center border ${
-                  halfScreen
-                    ? 'border-[#FFFFFF] bg-[#FFFFFF] text-[#000000]'
-                    : 'border-[#2A2A2A] hover:border-[#FFFFFF] text-[#CCCCCC] hover:text-[#FFFFFF]'
-                }`}
-              >
-                {halfScreen ? (
-                  <Minimize2 className="w-3 h-3" />
-                ) : (
-                  <Maximize2 className="w-3 h-3" />
-                )}
               </button>
               <button
                 type="button"
@@ -375,6 +379,75 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
               </button>
             </div>
           </div>
+
+          {showFineTuneConfig && (
+            <div className="absolute inset-0 z-30 flex flex-col gap-3 bg-[#000000] p-3 text-xs">
+              <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-2">
+                <span className="font-bold text-[#FFFFFF]">Fine-Tune / LoRA Config</span>
+                <button
+                  type="button"
+                  aria-label="Close fine-tuning configuration"
+                  onClick={() => setShowFineTuneConfig(false)}
+                  className="w-6 h-6 border border-[#2A2A2A] text-[#FFFFFF]"
+                >
+                  <X className="w-3 h-3 mx-auto" />
+                </button>
+              </div>
+              <label className="flex flex-col gap-1 text-[#AAAAAA]">
+                Adapter model ID
+                <input
+                  value={adapterModelId}
+                  onChange={(event) => setAdapterModelId(event.target.value)}
+                  className="h-8 border border-[#2A2A2A] bg-[#000000] px-2 text-[#FFFFFF] outline-none focus:border-[#FFFFFF]"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[#AAAAAA]">
+                Kaggle accelerator
+                <select
+                  value={fineTuneAccelerator}
+                  onChange={(event) => setFineTuneAccelerator(event.target.value)}
+                  className="h-8 border border-[#2A2A2A] bg-[#000000] px-2 text-[#FFFFFF] outline-none focus:border-[#FFFFFF]"
+                >
+                  <option>GPU T4 x2 · QLoRA</option>
+                  <option>TPU v5e-8 · LoRA</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  if (acceptedEdits.length === 0) {
+                    flashToast('Accept an edit before exporting a dataset');
+                    return;
+                  }
+                  const jsonl = acceptedEdits
+                    .map((edit) =>
+                      JSON.stringify({
+                        instruction: `Apply the accepted coding change in ${edit.file}`,
+                        input: edit.input,
+                        output: edit.output,
+                      }),
+                    )
+                    .join('\n');
+                  const url = URL.createObjectURL(
+                    new Blob([jsonl], { type: 'application/jsonl' }),
+                  );
+                  const anchor = document.createElement('a');
+                  anchor.href = url;
+                  anchor.download = 'omnicodespace-finetune.jsonl';
+                  anchor.click();
+                  URL.revokeObjectURL(url);
+                  flashToast(`Exported ${acceptedEdits.length} accepted edits`);
+                }}
+                className="h-8 border border-[#FFFFFF] bg-[#FFFFFF] font-bold text-[#000000]"
+              >
+                Export accepted edits as JSONL ({acceptedEdits.length})
+              </button>
+              <p className="text-[10px] leading-relaxed text-[#888888]">
+                Use the exported dataset with a connected Kaggle worker to launch LoRA / QLoRA
+                training. This web preview does not dispatch training jobs.
+              </p>
+            </div>
+          )}
 
           {/* Quick Mode Chips: Chat | Write Code | Fix Error | Auto-Run */}
           <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-[#2A2A2A] bg-[#000000] shrink-0 overflow-x-auto no-scrollbar">
@@ -447,40 +520,34 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setAcceptedEdits((edits) => [
+                                    ...edits,
+                                    {
+                                      file: activeFile?.path ?? 'workspace',
+                                      input: activeFile?.content ?? '',
+                                      output: seg.content,
+                                    },
+                                  ]);
                                   onApplyToEditor(seg.content);
-                                  flashToast('Applied to Editor');
+                                  flashToast('Accepted');
                                 }}
-                                className="h-5 px-1.5 bg-[#FFFFFF] text-[#000000] font-bold flex items-center gap-1"
+                                className="h-5 px-2 bg-[#FFFFFF] text-[#000000] font-bold"
                               >
-                                <Code2 className="w-2.5 h-2.5" />
-                                <span>Apply to Editor</span>
+                                Accept
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  const cmd =
-                                    seg.content
-                                      .split('\n')
-                                      .filter(
-                                        (l) =>
-                                          l.trim() &&
-                                          !l.trim().startsWith('#') &&
-                                          !l.trim().startsWith('//')
-                                      )
-                                      .join(' && ') || 'gradle assembleDebug';
-                                  onRunInTerminal(cmd);
-                                  flashToast('Ran in Terminal');
-                                }}
-                                className="h-5 px-1.5 bg-[#000000] border border-[#FFFFFF] text-[#4EC9B0] flex items-center gap-1 hover:bg-[#1A1A1A]"
+                                onClick={() => flashToast('Suggestion rejected')}
+                                className="h-5 px-2 border border-[#2A2A2A] text-[#FFFFFF]"
                               >
-                                <Terminal className="w-2.5 h-2.5" />
-                                <span>Run in Terminal</span>
+                                Reject
                               </button>
                             </div>
                           </div>
                           <div className="p-2 overflow-x-auto text-[11px] leading-[17px]">
                             {codeLines.map((cl, lIdx) => (
-                              <div key={lIdx} className="whitespace-pre">
+                              <div key={lIdx} className="whitespace-pre text-[#FFFFFF]">
+                                <span className="mr-2 text-[#AAAAAA]">+</span>
                                 {tokenizeLine(cl, syntaxLang).map((tok, tIdx) => (
                                   <span key={tIdx} style={{ color: tok.color }}>
                                     {tok.text}
@@ -492,17 +559,28 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
                         </div>
                       );
                     })}
+                    {pendingTerminalCommand && (
+                      <div className="p-2.5 border border-[#FFFFFF] bg-[#000000] text-[10px]">
+                        <div className="font-bold text-[#FFFFFF]">Terminal command approval</div>
+                        <pre className="mt-1 whitespace-pre-wrap break-all text-[#CCCCCC]">{pendingTerminalCommand}</pre>
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          <button type="button" onClick={() => onAllowTerminalCommand(false)} className="px-2 py-1 bg-[#FFFFFF] text-[#000000] font-bold">Allow &amp; Run</button>
+                          <button type="button" onClick={() => onAllowTerminalCommand(true)} className="px-2 py-1 border border-[#FFFFFF] text-[#FFFFFF]">Allow Always for Session</button>
+                          <button type="button" onClick={onDenyTerminalCommand} className="px-2 py-1 border border-[#2A2A2A] text-[#FFFFFF]">Deny</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Sticky Bottom Chat Input Box + Context Toggle (@CurrentFile / @WholeRepo) + Send */}
+          {/* Sticky Bottom Chat Input Box + Context Mentions + Send */}
           <div className="relative p-2 bg-[#121212] border-t border-[#2A2A2A] space-y-1.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1">
-                {(['@CurrentFile', '@WholeRepo'] as AiContextScope[]).map((sc) => (
+                {(['@workspace', '@file', '@terminal'] as AiContextScope[]).map((sc) => (
                   <button
                     key={sc}
                     type="button"
@@ -518,9 +596,11 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
                 ))}
               </div>
               <span className="text-[10px] text-[#777777] truncate">
-                {scope === '@CurrentFile'
+                {scope === '@file'
                   ? activeFile?.path.split('/').pop() || 'No file'
-                  : `${totalFileCount} files indexed`}
+                  : scope === '@workspace'
+                    ? `${totalFileCount} files indexed`
+                    : 'TerminalSessionManager'}
               </span>
             </div>
 
@@ -535,7 +615,7 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
                     handleSend();
                   }
                 }}
-                placeholder={`Ask (${mode})...`}
+                placeholder="Ask Copilot… or /explain /fix /tests /optimize /commit"
                 className="flex-1 h-8 px-2 bg-[#000000] border border-[#2A2A2A] focus:border-[#FFFFFF] text-xs text-[#FFFFFF] placeholder:text-[#666666] outline-none"
               />
               <button
@@ -548,26 +628,24 @@ export const FloatingAiWorker: React.FC<FloatingAiWorkerProps> = ({
                 <span>Send</span>
               </button>
 
-              {!halfScreen && (
-                <div
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    dragModeRef.current = 'resize';
-                    dragStartRef.current = {
-                      mx: e.clientX,
-                      my: e.clientY,
-                      x: winRect.x,
-                      y: winRect.y,
-                      w: winRect.width,
-                      h: winRect.height,
-                    };
-                  }}
-                  title="Drag to resize"
-                  className="w-4 h-8 cursor-nwse-resize flex items-end justify-end text-[#777777] hover:text-[#FFFFFF] shrink-0"
-                >
-                  <Check className="w-2.5 h-2.5 rotate-45 opacity-60" />
-                </div>
-              )}
+              <div
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragModeRef.current = 'resize';
+                  dragStartRef.current = {
+                    mx: e.clientX,
+                    my: e.clientY,
+                    x: winRect.x,
+                    y: winRect.y,
+                    w: winRect.width,
+                    h: winRect.height,
+                  };
+                }}
+                title="Drag to resize"
+                className="w-4 h-8 cursor-nwse-resize flex items-end justify-end text-[#777777] hover:text-[#FFFFFF] shrink-0"
+              >
+                <Check className="w-2.5 h-2.5 rotate-45 opacity-60" />
+              </div>
             </div>
           </div>
         </div>

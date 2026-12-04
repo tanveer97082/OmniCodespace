@@ -334,31 +334,6 @@ export const UnifiedControlMenu: React.FC<UnifiedControlMenuProps> = ({
           </button>
         </div>
 
-        {/* Inline Quick Tab Bar */}
-        <div className="flex border-b border-[#2A2A2A] bg-[#000000] shrink-0 overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'menu', label: 'All Tools' },
-              { id: 'templates', label: 'Templates' },
-              { id: 'host', label: 'Host' },
-              { id: 'vault', label: 'Vault' },
-            ] as { id: HubView; label: string }[]
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setView(t.id)}
-              className={`flex-1 h-8 px-2 text-[11px] border-b-2 whitespace-nowrap ${
-                view === t.id
-                  ? 'border-[#FFFFFF] text-[#FFFFFF] bg-[#121212] font-bold'
-                  : 'border-transparent text-[#888888] hover:text-[#FFFFFF]'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
         {/* Scrollable Content Body */}
         <div className="flex-1 overflow-y-auto">
           {view === 'menu' && (

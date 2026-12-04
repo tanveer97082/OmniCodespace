@@ -35,7 +35,7 @@
                 android:textColor="@color/omni_pure_white"
                 android:textSize="21sp" />
 
-            <!-- 2) Compact Open Files Strip (shortened width leaving space for right action icons) -->
+            <!-- 2) Open files fill the available middle width -->
             <HorizontalScrollView
                 android:id="@+id/hsvTopOpenFiles"
                 android:layout_width="0dp"
@@ -73,12 +73,12 @@
                 android:layout_width="30dp"
                 android:layout_height="28dp"
                 android:layout_marginEnd="3dp"
-                android:background="@drawable/bg_white_button"
+                android:background="@drawable/bg_terminal_toggle_inactive"
                 android:contentDescription="Toggle Terminal Panel"
                 android:fontFamily="monospace"
                 android:gravity="center"
                 android:text="&gt;_"
-                android:textColor="@color/omni_pitch_black"
+                android:textColor="@color/omni_pure_white"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 

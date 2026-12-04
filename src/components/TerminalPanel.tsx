@@ -10,6 +10,9 @@ interface TerminalPanelProps {
   onExecuteCommand: (command: string) => void;
   onClear: () => void;
   onClose: () => void;
+  pendingAiCommand: string | null;
+  onAllowAiCommand: (alwaysForSession: boolean) => void;
+  onDenyAiCommand: () => void;
 }
 
 const EXPANDED_SHORTCUTS = [
@@ -41,6 +44,9 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   onExecuteCommand,
   onClear,
   onClose,
+  pendingAiCommand,
+  onAllowAiCommand,
+  onDenyAiCommand,
 }) => {
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>([
@@ -205,9 +211,25 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   };
 
   return (
-    <section className="flex flex-col h-full w-full bg-[#000000] border-t border-[#2A2A2A]">
-      {/* 1. Terminal Header Bar */}
-      <div className="flex items-center justify-between h-9 px-3 border-b border-[#2A2A2A] bg-[#121212] shrink-0">
+    <div className="flex flex-col h-full w-full">
+      <div className="flex items-center gap-1.5 h-9 px-3 border-b border-[#2A2A2A] bg-[#000000] overflow-x-auto shrink-0">
+        {EXPANDED_SHORTCUTS.map((label) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => handleShortcut(label)}
+            className={`h-6 px-2.5 bg-[#121212] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
+              label === 'Run Gradle Check' ? 'border-[#FFFFFF] font-semibold' : ''
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <section className="relative flex flex-col flex-1 min-h-0 w-full bg-[#000000] border-t border-[#2A2A2A]">
+      {/* Terminal header and approval card */}
+      <div className="relative flex items-center justify-between min-h-9 px-3 border-b border-[#2A2A2A] bg-[#121212] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-xs font-semibold text-[#FFFFFF] whitespace-nowrap">
             Terminal
@@ -237,33 +259,50 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+        {pendingAiCommand && (
+          <div className="absolute z-10 left-2 right-2 top-10 p-2 bg-[#000000] border border-[#FFFFFF] font-mono text-[10px] shadow-lg">
+            <div className="text-[#FFFFFF] break-all">AI requests: {pendingAiCommand}</div>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              <button type="button" onClick={() => onAllowAiCommand(false)} className="px-2 py-1 bg-[#FFFFFF] text-[#000000] font-bold">Allow &amp; Run</button>
+              <button type="button" onClick={() => onAllowAiCommand(true)} className="px-2 py-1 border border-[#FFFFFF] text-[#FFFFFF]">Allow Always for Session</button>
+              <button type="button" onClick={onDenyAiCommand} className="px-2 py-1 border border-[#2A2A2A] text-[#FFFFFF]">Deny</button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 2. Expanded Horizontally Scrollable Shortcut Bar (Directly below Terminal Header) */}
-      <div className="flex items-center gap-1.5 h-9 px-3 border-b border-[#2A2A2A] bg-[#000000] overflow-x-auto shrink-0">
-        {EXPANDED_SHORTCUTS.map((label) => (
-          <button
-            key={label}
-            type="button"
-            onClick={() => handleShortcut(label)}
-            className={`h-6 px-2.5 bg-[#121212] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
-              label === 'Run Gradle Check' ? 'border-[#FFFFFF] font-semibold' : ''
+      {/* Output stream with the interactive shell prompt at its bottom. */}
+      <div
+        ref={outputRef}
+        onClick={() => inputRef.current?.focus()}
+        className="flex-1 min-h-0 overflow-y-auto px-3 py-2 font-mono text-xs leading-5 space-y-1 cursor-text bg-[#000000]"
+      >
+        {entries.map((entry) => (
+          <div
+            key={entry.id}
+            className={`whitespace-pre-wrap break-words ${
+              entry.type === 'command'
+                ? 'text-[#FFFFFF] font-medium'
+                : entry.type === 'stderr'
+                  ? 'text-[#CE9178]'
+                  : entry.type === 'info'
+                    ? 'text-[#4EC9B0]'
+                    : 'text-[#D4D4D4]'
             }`}
           >
-            {label}
-          </button>
+            {entry.text}
+          </div>
         ))}
       </div>
 
-      {/* 3. Top-Positioned Command Input Prompt Row (At the top of the terminal output area) */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           submitCommand();
         }}
-        className="flex items-center gap-2 h-9 px-3 border-b border-[#2A2A2A] bg-[#080808] shrink-0"
+        className="flex items-center gap-2 min-h-9 px-3 border-t border-[#2A2A2A] bg-[#000000] shrink-0"
       >
-        <span className="font-mono text-xs text-[#4EC9B0] shrink-0 select-none font-semibold">
+        <span className="font-mono text-xs text-[#FFFFFF] shrink-0 select-none font-semibold">
           omni:{cwd.split('/').pop() || 'local'}$
         </span>
         <input
@@ -289,34 +328,11 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
               handleShortcut('Ctrl+L');
             }
           }}
-          placeholder="Type command here (help, ls, git status, gradle assembleDebug, lsp)..."
+          placeholder=" "
           className="flex-1 min-w-0 bg-transparent font-mono text-xs text-[#FFFFFF] placeholder:text-[#555555] outline-none"
         />
       </form>
-
-      {/* 4. Scrollable Terminal Output Stream Below the Top Input Row */}
-      <div
-        ref={outputRef}
-        onClick={() => inputRef.current?.focus()}
-        className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-5 space-y-1 cursor-text bg-[#000000]"
-      >
-        {entries.map((entry) => (
-          <div
-            key={entry.id}
-            className={`whitespace-pre-wrap break-words ${
-              entry.type === 'command'
-                ? 'text-[#FFFFFF] font-medium'
-                : entry.type === 'stderr'
-                  ? 'text-[#CE9178]'
-                  : entry.type === 'info'
-                    ? 'text-[#4EC9B0]'
-                    : 'text-[#D4D4D4]'
-            }`}
-          >
-            {entry.text}
-          </div>
-        ))}
-      </div>
-    </section>
+      </section>
+    </div>
   );
 };

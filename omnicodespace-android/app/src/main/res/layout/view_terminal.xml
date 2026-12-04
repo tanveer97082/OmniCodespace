@@ -56,32 +56,26 @@
         android:layout_height="1dp"
         android:background="@color/omni_divider_gray" />
 
-    <!-- 2. Expanded Horizontally Scrollable Shortcut Bar (Directly Below Header) -->
-    <HorizontalScrollView
+    <!-- Pure shell output stream -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvTerminalOutput"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="0dp"
+        android:layout_weight="1"
         android:background="@color/omni_pitch_black"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/terminalVirtualKeysContainer"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="6dp" />
-    </HorizontalScrollView>
+        android:clipToPadding="false"
+        android:padding="8dp" />
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/omni_divider_gray" />
 
-    <!-- 3. Top-Positioned Command Input Prompt Row (At the Top of the Output Area) -->
+    <!-- Interactive shell prompt follows the output stream at the bottom. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="38dp"
-        android:background="@color/omni_surface_dark"
+        android:background="@color/omni_pitch_black"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="10dp">
@@ -92,7 +86,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:text="omni:local$ "
-            android:textColor="@color/syntax_type"
+            android:textColor="@color/omni_pure_white"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -103,7 +97,7 @@
             android:layout_weight="1"
             android:background="@android:color/transparent"
             android:fontFamily="monospace"
-            android:hint="Enter Linux / Gradle / Git command..."
+            android:hint=" "
             android:imeOptions="actionSend"
             android:importantForAutofill="no"
             android:inputType="textNoSuggestions|textVisiblePassword"
@@ -112,19 +106,4 @@
             android:textColorHint="@color/omni_line_number"
             android:textSize="12sp" />
     </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/omni_divider_gray" />
-
-    <!-- 4. Pinch-to-Zoom ANSI Terminal Output RecyclerView (Below Input Prompt Row) -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvTerminalOutput"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="@color/omni_pitch_black"
-        android:clipToPadding="false"
-        android:padding="8dp" />
 </LinearLayout>

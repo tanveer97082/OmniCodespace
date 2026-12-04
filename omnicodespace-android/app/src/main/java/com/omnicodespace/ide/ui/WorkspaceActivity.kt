@@ -37,6 +37,7 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.GravityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -52,12 +53,15 @@ import com.omnicodespace.ide.data.ai.AiChatStreamClient
 import com.omnicodespace.ide.data.ai.AiStreamEvent
 import com.omnicodespace.ide.data.ai.ExtractedCodeBlock
 import com.omnicodespace.ide.data.ai.KaggleApiManager
+import com.omnicodespace.ide.data.ai.FineTuneManager
 import com.omnicodespace.ide.data.autonomous.AutomationWorker
 import com.omnicodespace.ide.data.autonomous.AutonomousGoalEngine
 import com.omnicodespace.ide.data.autonomous.AutonomousRunConfig
 import com.omnicodespace.ide.data.brain.CodebaseIndexer
 import com.omnicodespace.ide.data.build.BuildTargetType
 import com.omnicodespace.ide.data.build.UniversalBuilderManager
+import com.omnicodespace.ide.data.build.WorkflowValidationManager
+import com.omnicodespace.ide.data.supabase.WorkspaceSyncRepository
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
 import com.omnicodespace.ide.data.local.ToolchainDao
 import com.omnicodespace.ide.data.lsp.LspDiagnosticManager
@@ -90,6 +94,7 @@ import com.omnicodespace.ide.ui.window.FloatingWindowManager
 import com.omnicodespace.ide.util.QrCodeGenerator
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,6 +116,7 @@ class WorkspaceActivity : AppCompatActivity() {
     private val toolchainViewModel: ToolchainViewModel by viewModels()
 
     @Inject lateinit var kaggleApiManager: KaggleApiManager
+    @Inject lateinit var fineTuneManager: FineTuneManager
     @Inject lateinit var aiChatStreamClient: AiChatStreamClient
     @Inject lateinit var secretsVaultManager: SecretsVaultManager
     @Inject lateinit var templateRepository: TemplateRepository
@@ -123,6 +129,8 @@ class WorkspaceActivity : AppCompatActivity() {
     @Inject lateinit var mcpHostManager: McpHostManager
     @Inject lateinit var autonomousGoalEngine: AutonomousGoalEngine
     @Inject lateinit var universalBuilderManager: UniversalBuilderManager
+    @Inject lateinit var workflowValidationManager: WorkflowValidationManager
+    @Inject lateinit var workspaceSyncRepository: WorkspaceSyncRepository
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var windowManager: FloatingWindowManager
@@ -136,6 +144,10 @@ class WorkspaceActivity : AppCompatActivity() {
     private var isTerminalVisible: Boolean = true
     private var isEditorFocused: Boolean = false
     private var terminalView: NativeTerminalView? = null
+    private var floatingAiWorkerView: FloatingAiWorkerView? = null
+    private var pendingAiTerminalCommand: String? = null
+    private var allowAiTerminalCommandsForSession = false
+    private var pendingAiTerminalResolver: ((Boolean) -> Unit)? = null
     private var outputBodyView: TextView? = null
     private var latestShadowReport: ShadowStageReport? = null
     private var latestBuildArtifact: File? = null
@@ -269,6 +281,8 @@ class WorkspaceActivity : AppCompatActivity() {
         val btnTopTerminal = findViewById<TextView>(R.id.btnTopToggleTerminal)
         val btnTopUndo = findViewById<TextView>(R.id.btnTopUndo)
         val btnTopRedo = findViewById<TextView>(R.id.btnTopRedo)
+        btnTopTerminal.setBackgroundResource(R.drawable.bg_terminal_toggle_active)
+        btnTopTerminal.setTextColor(getColor(R.color.omni_pure_white))
 
         findViewById<View>(R.id.btnToggleDrawer).setOnClickListener {
             if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
@@ -292,7 +306,7 @@ class WorkspaceActivity : AppCompatActivity() {
             if (termVisibleNow && existingTerm != null) {
                 windowManager.minimizeWindow(existingTerm)
                 isTerminalVisible = false
-                btnTopTerminal.setBackgroundResource(R.drawable.bg_window_unfocused)
+                btnTopTerminal.setBackgroundResource(R.drawable.bg_terminal_toggle_inactive)
                 btnTopTerminal.setTextColor(getColor(R.color.omni_pure_white))
                 windowManager.findWindow("win_editor")?.let {
                     windowManager.applySnapMode(it, FloatingWindowManager.SnapMode.MAXIMIZED)
@@ -300,8 +314,8 @@ class WorkspaceActivity : AppCompatActivity() {
             } else {
                 val termWin = openTerminalFloatingWindow()
                 isTerminalVisible = true
-                btnTopTerminal.setBackgroundResource(R.drawable.bg_white_button)
-                btnTopTerminal.setTextColor(getColor(R.color.omni_pitch_black))
+                btnTopTerminal.setBackgroundResource(R.drawable.bg_terminal_toggle_active)
+                btnTopTerminal.setTextColor(getColor(R.color.omni_pure_white))
                 windowManager.findWindow("win_editor")?.let {
                     windowManager.applySnapMode(it, FloatingWindowManager.SnapMode.TOP_HALF)
                 }
@@ -354,8 +368,8 @@ class WorkspaceActivity : AppCompatActivity() {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                             setBackgroundResource(
-                                if (isActive) R.drawable.bg_window_focused
-                                else R.drawable.bg_window_unfocused
+                                if (isActive) R.drawable.bg_file_pill_active
+                                else R.drawable.bg_file_pill_inactive
                             )
                             setPadding((6 * density).toInt(), (2 * density).toInt(), (3 * density).toInt(), (2 * density).toInt())
                         }
@@ -364,7 +378,7 @@ class WorkspaceActivity : AppCompatActivity() {
                             typeface = Typeface.MONOSPACE
                             textSize = 10f
                             maxLines = 1
-                            maxWidth = (86 * density).toInt()
+                            maxWidth = (220 * density).toInt()
                             ellipsize = TextUtils.TruncateAt.END
                             setTextColor(
                                 if (isActive) getColor(R.color.omni_pure_white)
@@ -611,6 +625,7 @@ class WorkspaceActivity : AppCompatActivity() {
         editorFindInputView = etFind
 
         populateCodingSymbolBar(symbolContainer, editor)
+        populateTerminalShortcutBar(symbolContainer)
         updateEditorSymbolBarVisibility()
 
         editor.setOnFocusChangeListener { _, hasFocus ->
@@ -846,7 +861,8 @@ class WorkspaceActivity : AppCompatActivity() {
                     modelId = "huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated",
                     userGoal = goal,
                     activeFileRelPath = activeFile,
-                    terminalSessionManager = terminalService?.sessionManager
+                    terminalSessionManager = terminalService?.sessionManager,
+                    requestCommandApproval = { command -> awaitAiTerminalCommand(command) }
                 ).collect { step ->
                     stepAdapter.upsertStep(step)
                     step.shadowReport?.let { report ->
@@ -1106,7 +1122,7 @@ class WorkspaceActivity : AppCompatActivity() {
             windowManager.focusWindow(termWin)
             val firstCmd = block.code.lineSequence().filter { it.isNotBlank() && !it.trim().startsWith("#") }.joinToString(" && ")
             if (firstCmd.isNotBlank()) {
-                terminalView?.runCommandInActiveSession(firstCmd)
+                requestAiTerminalCommand(firstCmd, null)
             }
         }
 
@@ -1337,12 +1353,12 @@ class WorkspaceActivity : AppCompatActivity() {
 
     private fun openFloatingAiWorkerWindow(): FloatingWindowManager.ManagedWindow {
         val workerView = FloatingAiWorkerView(this)
+        floatingAiWorkerView = workerView
         var managedWindowRef: FloatingWindowManager.ManagedWindow? = null
-        var isHalfScreen = false
 
         val customEndpoint = secretsVaultManager.getSecret(SecretsVaultManager.KEY_OPENAI_COMPATIBLE_URL).orEmpty()
         var activeEndpoint = customEndpoint
-        val modelId = "Qwen2.5-Coder-32B"
+        val modelId = fineTuneManager.selectedAdapterModelId() ?: "Qwen2.5-Coder-32B"
         workerView.setModelStatus("$modelId • Ready")
         workerView.setScopeInfo(editorViewModel.state.value.activeTab?.fileName ?: "Workspace")
 
@@ -1363,19 +1379,13 @@ class WorkspaceActivity : AppCompatActivity() {
                 managedWindowRef?.let { windowManager.minimizeWindow(it) }
             }
 
-            override fun onToggleHalfScreen() {
-                managedWindowRef?.let { win ->
-                    isHalfScreen = !isHalfScreen
-                    windowManager.applySnapMode(
-                        win,
-                        if (isHalfScreen) FloatingWindowManager.SnapMode.BOTTOM_HALF
-                        else FloatingWindowManager.SnapMode.FREE
-                    )
-                }
-            }
-
             override fun onCloseWindow() {
                 managedWindowRef?.let { windowManager.closeWindow(it) }
+                if (floatingAiWorkerView === workerView) floatingAiWorkerView = null
+            }
+
+            override fun onOpenFineTune() {
+                openFineTuneManager()
             }
 
             override fun onSendMessage(mode: FloatingAiMode, scope: AiContextScope, prompt: String) {
@@ -1384,10 +1394,13 @@ class WorkspaceActivity : AppCompatActivity() {
                     if (scope == AiContextScope.WHOLE_REPO) "Whole Repo"
                     else (activeTab?.fileName ?: "No file")
                 )
-                val contextText = if (scope == AiContextScope.WHOLE_REPO) {
+                val contextText = when (scope) {
+                    AiContextScope.WHOLE_REPO ->
                     "Workspace root: ${localWorkspaceManager.localWorkspaceRoot.name}"
-                } else {
-                    activeTab?.let {
+                    AiContextScope.TERMINAL ->
+                        "Terminal context: current interactive shell and recent visible output."
+                    AiContextScope.CURRENT_FILE ->
+                        activeTab?.let {
                         "Active file: ${it.fileName}\n```\n${it.content.take(4000)}\n```"
                     }.orEmpty()
                 }
@@ -1407,7 +1420,8 @@ class WorkspaceActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     aiChatStreamClient.streamChatCompletion(
                         endpointUrl = activeEndpoint,
-                        modelId = "huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated",
+                        modelId = fineTuneManager.selectedAdapterModelId()
+                            ?: "huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated",
                         userPrompt = fullPrompt,
                         apiKey = secretsVaultManager.getSecret("OPENAI_API_KEY")
                     ).collect { event ->
@@ -1433,7 +1447,16 @@ class WorkspaceActivity : AppCompatActivity() {
 
             override fun onApplyCodeToEditor(code: String) {
                 if (code.isBlank()) return
-                val existing = editorViewModel.state.value.activeTab?.content.orEmpty()
+                val activeTab = editorViewModel.state.value.activeTab
+                val existing = activeTab?.content.orEmpty()
+                fineTuneManager.recordAcceptedEdit(
+                    instruction = "Accepted AI code suggestion",
+                    filePath = activeTab?.filePath ?: "active-file",
+                    input = existing,
+                    output = code
+                ).onFailure { error ->
+                    Toast.makeText(this@WorkspaceActivity, "Dataset capture failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
                 editorViewModel.updateActiveContent(
                     if (existing.isBlank()) code else "$existing\n\n$code\n"
                 )
@@ -1446,11 +1469,7 @@ class WorkspaceActivity : AppCompatActivity() {
                     .filter { it.isNotBlank() && !it.trim().startsWith("#") && !it.trim().startsWith("//") }
                     .joinToString(" && ")
                 if (cmd.isBlank()) return
-                val termWin = openTerminalFloatingWindow()
-                isTerminalVisible = true
-                updateEditorSymbolBarVisibility()
-                windowManager.focusWindow(termWin)
-                terminalView?.runCommandInActiveSession(cmd)
+                requestAiTerminalCommand(cmd, workerView)
             }
         }
 
@@ -1462,6 +1481,206 @@ class WorkspaceActivity : AppCompatActivity() {
             initialHeightDp = 430
         )
         return managedWindowRef!!
+    }
+
+    private fun requestAiTerminalCommand(
+        command: String,
+        requestingWorker: FloatingAiWorkerView?,
+        onDecision: ((Boolean) -> Unit)? = null
+    ) {
+        val exactCommand = command.trim()
+        if (exactCommand.isBlank()) return
+        if (allowAiTerminalCommandsForSession) {
+            if (onDecision != null) onDecision(true) else runApprovedAiTerminalCommand(exactCommand)
+            return
+        }
+
+        pendingAiTerminalCommand = exactCommand
+        pendingAiTerminalResolver = onDecision
+        val terminalWindow = openTerminalFloatingWindow()
+        isTerminalVisible = true
+        updateEditorSymbolBarVisibility()
+        windowManager.focusWindow(terminalWindow)
+
+        val resolve: (Boolean, Boolean) -> Unit = { allow, always ->
+            resolveAiTerminalCommand(allow, always)
+        }
+        terminalView?.showCommandPermission(
+            exactCommand,
+            onAllow = { always -> resolve(true, always) },
+            onDeny = { resolve(false, false) }
+        )
+        (requestingWorker ?: floatingAiWorkerView)?.showTerminalCommandPermission(
+            exactCommand,
+            onResolve = resolve
+        )
+    }
+
+    private fun resolveAiTerminalCommand(allow: Boolean, alwaysForSession: Boolean) {
+        val command = pendingAiTerminalCommand ?: return
+        pendingAiTerminalCommand = null
+        val resolver = pendingAiTerminalResolver
+        pendingAiTerminalResolver = null
+        if (alwaysForSession) allowAiTerminalCommandsForSession = true
+        terminalView?.clearCommandPermission()
+        floatingAiWorkerView?.clearTerminalCommandPermission()
+        if (resolver != null) {
+            resolver(allow)
+        } else if (allow) {
+            runApprovedAiTerminalCommand(command)
+        }
+    }
+
+    private suspend fun awaitAiTerminalCommand(command: String): Boolean {
+        val decision = CompletableDeferred<Boolean>()
+        requestAiTerminalCommand(command, null) { approved ->
+            if (!decision.isCompleted) decision.complete(approved)
+        }
+        return decision.await()
+    }
+
+    private fun runApprovedAiTerminalCommand(command: String) {
+        val terminalWindow = openTerminalFloatingWindow()
+        isTerminalVisible = true
+        updateEditorSymbolBarVisibility()
+        windowManager.focusWindow(terminalWindow)
+        terminalView?.runCommandInActiveSession(command)
+    }
+
+    private fun openFineTuneManager() {
+        val density = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.omni_pitch_black))
+            setPadding((16 * density).toInt(), (8 * density).toInt(), (16 * density).toInt(), (8 * density).toInt())
+        }
+        val description = TextView(this).apply {
+            text = "Export accepted edits as JSONL, launch QLoRA on Kaggle GPU T4 x2 or LoRA on TPU v5e-8, and select an adapter model ID served by your connected endpoint."
+            textSize = 11f
+            setTextColor(getColor(R.color.omni_pure_white))
+        }
+        val adapterId = EditText(this).apply {
+            setText(fineTuneManager.selectedAdapterModelId().orEmpty())
+            hint = "Adapter model ID (served by worker)"
+            setSingleLine(true)
+            setTextColor(getColor(R.color.omni_pure_white))
+            setHintTextColor(getColor(R.color.omni_muted_text))
+            setBackgroundResource(R.drawable.bg_window_unfocused)
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+        }
+        val acceleratorSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@WorkspaceActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("GPU T4 x2 · QLoRA", "TPU v5e-8 · LoRA")
+            )
+        }
+        val status = TextView(this).apply {
+            text = "The fine-tuning kernel saves adapter weights to Kaggle output. Load the resulting adapter into your inference worker and select its served model ID here."
+            textSize = 10f
+            setTextColor(getColor(R.color.omni_muted_text))
+        }
+        fun action(label: String, onClick: () -> Unit): TextView =
+            TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 11f
+                typeface = Typeface.MONOSPACE
+                setTextColor(getColor(R.color.omni_pure_white))
+                setBackgroundResource(R.drawable.bg_window_focused)
+                setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+                setOnClickListener { onClick() }
+            }
+
+        container.addView(description)
+        container.addView(adapterId, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (42 * density).toInt()
+        ).apply { topMargin = (10 * density).toInt() })
+        container.addView(acceleratorSpinner, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (42 * density).toInt()
+        ).apply { topMargin = (4 * density).toInt() })
+        container.addView(action("Select Adapter Model ID") {
+            try {
+                fineTuneManager.selectAdapterModelId(adapterId.text?.toString().orEmpty())
+                floatingAiWorkerView?.setModelStatus(adapterId.text?.toString().orEmpty())
+                status.text = "Selected adapter model ID for the connected worker."
+            } catch (error: IllegalArgumentException) {
+                status.text = error.message ?: "Invalid adapter model ID."
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (38 * density).toInt()
+        ).apply { topMargin = (8 * density).toInt() })
+        container.addView(action("Export Accepted Edits as JSONL") {
+            status.text = "Preparing JSONL dataset..."
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { fineTuneManager.exportAcceptedEdits() }
+                result.onSuccess { file ->
+                    val uri = FileProvider.getUriForFile(
+                        this@WorkspaceActivity,
+                        "${BuildConfig.APPLICATION_ID}.fileprovider",
+                        file
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/jsonl"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    status.text = "Export ready: ${file.name} (${file.length()} bytes)"
+                    startActivity(Intent.createChooser(shareIntent, "Export fine-tuning dataset"))
+                }.onFailure { error ->
+                    status.text = "Dataset export failed: ${error.localizedMessage}"
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (38 * density).toInt()
+        ).apply { topMargin = (6 * density).toInt() })
+        container.addView(action("Launch Kaggle LoRA / QLoRA Fine-Tuning") {
+            val accelerator = if (acceleratorSpinner.selectedItemPosition == 0) {
+                KaggleApiManager.Accelerator.GPU_T4_X2
+            } else {
+                KaggleApiManager.Accelerator.TPU_V5E_8
+            }
+            status.text = "Pushing private fine-tuning kernel to Kaggle (${accelerator.label})..."
+            lifecycleScope.launch {
+                fineTuneManager.launchLoRaTraining(accelerator)
+                    .onSuccess { status.text = it }
+                    .onFailure { error ->
+                        status.text = "Fine-tuning launch failed: ${error.localizedMessage}"
+                    }
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (38 * density).toInt()
+        ).apply { topMargin = (6 * density).toInt() })
+        container.addView(action("Check Kaggle Fine-Tuning Status") {
+            status.text = "Checking Kaggle fine-tuning kernel..."
+            lifecycleScope.launch {
+                fineTuneManager.fineTuneStatus()
+                    .onSuccess { state ->
+                        status.text = "Kaggle status: ${state.status}\n${state.failureMessage.orEmpty()}"
+                    }
+                    .onFailure { error ->
+                        status.text = "Status check failed: ${error.localizedMessage}"
+                    }
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (38 * density).toInt()
+        ).apply { topMargin = (6 * density).toInt() })
+        container.addView(status, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = (10 * density).toInt() })
+
+        AlertDialog.Builder(this)
+            .setTitle("Fine-Tune / LoRA Config")
+            .setView(container)
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun openTemplatePickerFloatingWindow(): FloatingWindowManager.ManagedWindow {
@@ -1585,6 +1804,53 @@ class WorkspaceActivity : AppCompatActivity() {
                 marginEnd = (4 * density).toInt()
             }
             container.addView(btn, lp)
+        }
+    }
+
+    private fun populateTerminalShortcutBar(container: LinearLayout) {
+        val keys = listOf(
+            "Ctrl+C", "Ctrl+D", "Ctrl+Z", "Ctrl+L", "Esc", "Tab",
+            "Up", "Down", "Left", "Right", "Home", "End",
+            "|", "/", "-", "~", "&&", "Run Gradle Check"
+        )
+        val density = resources.displayMetrics.density
+        val divider = View(this).apply {
+            setBackgroundColor(getColor(R.color.omni_divider_gray))
+        }
+        container.addView(
+            divider,
+            LinearLayout.LayoutParams((1 * density).toInt(), (22 * density).toInt()).apply {
+                marginEnd = (5 * density).toInt()
+            }
+        )
+        keys.forEach { key ->
+            val button = TextView(this).apply {
+                text = key
+                textSize = 10f
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER
+                setTextColor(getColor(R.color.omni_pure_white))
+                setBackgroundResource(
+                    if (key == "Run Gradle Check") R.drawable.bg_window_focused
+                    else R.drawable.bg_surface_bordered
+                )
+                setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+                setOnClickListener {
+                    if (key == "Run Gradle Check") {
+                        openTerminalFloatingWindow()
+                        terminalView?.runCommandInActiveSession("./gradlew assembleDebug")
+                    } else {
+                        terminalView?.sendVirtualKey(key)
+                    }
+                }
+            }
+            container.addView(
+                button,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (26 * density).toInt()
+                ).apply { marginEnd = (4 * density).toInt() }
+            )
         }
     }
 
@@ -1844,6 +2110,14 @@ class WorkspaceActivity : AppCompatActivity() {
         val btnAutoDocs = view.findViewById<View>(R.id.btnGenerateAutoDocs)
         val btnShare = view.findViewById<View>(R.id.btnShareBuildArtifact)
         val tvLog = view.findViewById<TextView>(R.id.tvBuildStudioLog)
+        val etWorkflowRepository = view.findViewById<EditText>(R.id.etWorkflowRepository)
+        val etWorkflowFile = view.findViewById<EditText>(R.id.etWorkflowFile)
+        val etWorkflowBranch = view.findViewById<EditText>(R.id.etWorkflowBranch)
+        val btnValidateWorkflows = view.findViewById<View>(R.id.btnValidateWorkflows)
+        val btnDispatchWorkflow = view.findViewById<View>(R.id.btnDispatchWorkflow)
+        val btnCheckWorkflowRun = view.findViewById<View>(R.id.btnCheckWorkflowRun)
+        etWorkflowFile.setText("build-release-apk.yml")
+        etWorkflowBranch.setText("main")
 
         val root = localWorkspaceManager.localWorkspaceRoot
         val profile = universalBuilderManager.detectProject(root)
@@ -1885,6 +2159,59 @@ class WorkspaceActivity : AppCompatActivity() {
         btnWeb.setOnClickListener { executePipeline(BuildTargetType.WEB_STATIC_BUNDLE) }
         btnArm64.setOnClickListener { executePipeline(BuildTargetType.LINUX_ARM64_BINARY) }
         btnPython.setOnClickListener { executePipeline(BuildTargetType.PYTHON_WHEEL_PACKAGE) }
+
+        btnValidateWorkflows.setOnClickListener {
+            tvLog.text = "Validating .github/workflows/*.yml and *.yaml..."
+            lifecycleScope.launch {
+                val results = withContext(Dispatchers.IO) {
+                    workflowValidationManager.validateWorkflows(root)
+                }
+                tvLog.text = if (results.isEmpty()) {
+                    "No workflow YAML files found under ${File(root, ".github/workflows").absolutePath}"
+                } else {
+                    results.joinToString("\n") { result ->
+                        val relative = result.file.relativeTo(root).path
+                        "${if (result.valid) "VALID" else "INVALID"} · $relative · ${result.message}"
+                    }
+                }
+            }
+        }
+
+        btnDispatchWorkflow.setOnClickListener {
+            val repository = etWorkflowRepository.text?.toString()?.trim().orEmpty()
+            val workflow = etWorkflowFile.text?.toString()?.trim().orEmpty()
+            val branch = etWorkflowBranch.text?.toString()?.trim().orEmpty()
+            if (repository.isBlank() || workflow.isBlank() || branch.isBlank()) {
+                Toast.makeText(this, "Enter repository, workflow filename, and branch", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            tvLog.text = "Dispatching $workflow on $repository ($branch)..."
+            lifecycleScope.launch {
+                workspaceSyncRepository.dispatchWorkflow(repository, workflow, branch)
+                    .onSuccess { tvLog.text = "Workflow dispatched successfully. Check Actions for the run." }
+                    .onFailure { error -> tvLog.text = "Workflow dispatch failed: ${error.localizedMessage}" }
+            }
+        }
+
+        btnCheckWorkflowRun.setOnClickListener {
+            val repository = etWorkflowRepository.text?.toString()?.trim().orEmpty()
+            val workflow = etWorkflowFile.text?.toString()?.trim().orEmpty()
+            val branch = etWorkflowBranch.text?.toString()?.trim().orEmpty()
+            if (repository.isBlank() || workflow.isBlank() || branch.isBlank()) {
+                Toast.makeText(this, "Enter repository, workflow filename, and branch", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            tvLog.text = "Checking latest Actions run..."
+            lifecycleScope.launch {
+                workspaceSyncRepository.fetchLatestWorkflowRun(repository, workflow, branch)
+                    .onSuccess { run ->
+                        tvLog.text = run?.let {
+                            "Latest run: ${it.name}\nStatus: ${it.status}\nConclusion: ${it.conclusion ?: "pending"}\n${it.htmlUrl}"
+                        } ?: "No workflow runs found for $workflow on $branch."
+                    }
+                    .onFailure { error -> tvLog.text = "Workflow status failed: ${error.localizedMessage}" }
+            }
+        }
 
         btnAutoDocs.setOnClickListener {
             tvLog.text = "Analyzing full CodebaseIndexer symbol graph & generating README.md + Mermaid diagram..."

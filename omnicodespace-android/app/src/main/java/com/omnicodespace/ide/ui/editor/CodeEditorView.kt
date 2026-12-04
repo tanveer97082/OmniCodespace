@@ -70,10 +70,15 @@ class CodeEditorView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
     }
+    private val ghostTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#666666")
+        typeface = Typeface.MONOSPACE
+    }
     private val squigglePath = Path()
 
     private var isApplyingSpans = false
     private var errorLineNumber: Int = -1
+    private var inlineSuggestionSuffix: String? = null
     private var diagnostics: List<EditorDiagnosticMarker> = emptyList()
     var onTextModified: ((String) -> Unit)? = null
 
@@ -86,6 +91,7 @@ class CodeEditorView @JvmOverloads constructor(
         setPadding(gutterWidthPx + (12 * density).toInt(), paddingTop, paddingRight, paddingBottom)
         lineNumberPaint.textSize = textSize * 0.88f
         activeLineNumberPaint.textSize = textSize * 0.88f
+        ghostTextPaint.textSize = textSize
 
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -96,6 +102,7 @@ class CodeEditorView @JvmOverloads constructor(
                 removeCallbacks(highlightRunnable)
                 postDelayed(highlightRunnable, 45L)
                 onTextModified?.invoke(s?.toString().orEmpty())
+                updateInlineSuggestion()
             }
         })
     }
@@ -106,6 +113,7 @@ class CodeEditorView @JvmOverloads constructor(
         isApplyingSpans = false
         errorLineNumber = -1
         applySyntaxHighlighting()
+        updateInlineSuggestion()
     }
 
     fun setLspDiagnostics(markers: List<EditorDiagnosticMarker>) {
@@ -131,7 +139,28 @@ class CodeEditorView @JvmOverloads constructor(
         if (!isApplyingSpans && text != null) {
             updateBracketHighlight(selStart)
         }
+        updateInlineSuggestion(selStart)
         invalidate()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_TAB) {
+            val suffix = inlineSuggestionSuffix
+            val editable = text
+            if (editable != null && !suffix.isNullOrEmpty()) {
+                val cursor = selectionStart.coerceAtLeast(0)
+                editable.insert(cursor, suffix)
+                setSelection(cursor + suffix.length)
+                return true
+            }
+            if (editable != null) {
+                val cursor = selectionStart.coerceAtLeast(0)
+                editable.insert(cursor, "    ")
+                setSelection(cursor + 4)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -156,6 +185,14 @@ class CodeEditorView @JvmOverloads constructor(
         }
 
         super.onDraw(canvas)
+
+        if (hasFocus()) inlineSuggestionSuffix?.let { suffix ->
+            val cursor = selectionStart.coerceIn(0, text?.length ?: 0)
+            val line = textLayout?.getLineForOffset(cursor) ?: 0
+            val x = compoundPaddingLeft + (textLayout?.getPrimaryHorizontal(cursor) ?: 0f) - scrollX
+            val y = (textLayout?.getLineBaseline(line) ?: 0) + totalPaddingTop
+            canvas.drawText(suffix, x, y.toFloat(), ghostTextPaint)
+        }
 
         // Draw Phase 4 LSP Red/White Squiggle Underlines
         if (textLayout != null && diagnostics.isNotEmpty()) {
@@ -210,6 +247,31 @@ class CodeEditorView @JvmOverloads constructor(
         val pos = selectionStart.coerceAtLeast(0)
         val layout = layout ?: return 0
         return layout.getLineForOffset(pos.coerceAtMost(text?.length ?: 0))
+    }
+
+    private fun updateInlineSuggestion(cursorOffset: Int = selectionStart) {
+        val source = text?.toString().orEmpty()
+        val cursor = cursorOffset.coerceIn(0, source.length)
+        val lineStart = source.lastIndexOf('\n', cursor - 1) + 1
+        val nextLine = source.indexOf('\n', cursor)
+        val lineEnd = if (nextLine < 0) source.length else nextLine
+        if (cursor != lineEnd) {
+            inlineSuggestionSuffix = null
+            return
+        }
+        val prefix = Regex("[A-Za-z_$][\\w$]*$")
+            .find(source.substring(lineStart, cursor))
+            ?.value
+            ?.takeIf { it.length >= 2 }
+        inlineSuggestionSuffix = if (prefix == null) {
+            null
+        } else {
+            Regex("[A-Za-z_$][\\w$]*")
+                .findAll(source)
+                .map { it.value }
+                .firstOrNull { it.length > prefix.length && it.startsWith(prefix) }
+                ?.removePrefix(prefix)
+        }
     }
 
     private fun applySyntaxHighlighting() {

@@ -15,6 +15,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +37,13 @@ data class GitHubRepoSummary(
     @SerialName("clone_url") val cloneUrl: String,
     @SerialName("default_branch") val defaultBranch: String = "main",
     val private: Boolean = false
+)
+
+data class GitHubWorkflowRun(
+    val name: String,
+    val status: String,
+    val conclusion: String?,
+    val htmlUrl: String
 )
 
 @Singleton
@@ -143,4 +151,73 @@ class WorkspaceSyncRepository @Inject constructor(
                 }
             }
         }
+
+    suspend fun dispatchWorkflow(
+        repository: String,
+        workflowFile: String,
+        branch: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(repository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
+                "Repository must use owner/repository format."
+            }
+            require(workflowFile.matches(Regex("[A-Za-z0-9_.-]+\\.ya?ml"))) {
+                "Workflow must be a .yml or .yaml filename."
+            }
+            require(branch.isNotBlank()) { "Branch name is required." }
+            val token = tokenVault.getGitHubProviderToken()
+                ?: error("GitHub OAuth token missing. Connect GitHub first.")
+            val payload = JSONObject().put("ref", branch).toString()
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/$repository/actions/workflows/$workflowFile/dispatches")
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .post(payload)
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (response.code != 204) {
+                    error("Workflow dispatch failed: HTTP ${response.code}: ${response.body?.string().orEmpty()}")
+                }
+            }
+        }
+    }
+
+    suspend fun fetchLatestWorkflowRun(
+        repository: String,
+        workflowFile: String,
+        branch: String
+    ): Result<GitHubWorkflowRun?> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(repository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
+                "Repository must use owner/repository format."
+            }
+            require(workflowFile.matches(Regex("[A-Za-z0-9_.-]+\\.ya?ml"))) {
+                "Workflow must be a .yml or .yaml filename."
+            }
+            val token = tokenVault.getGitHubProviderToken()
+                ?: error("GitHub OAuth token missing. Connect GitHub first.")
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/$repository/actions/workflows/$workflowFile/runs?branch=$branch&per_page=1")
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) error("Workflow status failed: HTTP ${response.code}: $body")
+                val runs = JSONObject(body).optJSONArray("workflow_runs")
+                if (runs == null || runs.length() == 0) return@use null
+                val run = runs.getJSONObject(0)
+                GitHubWorkflowRun(
+                    name = run.optString("name", workflowFile),
+                    status = run.optString("status", "unknown"),
+                    conclusion = run.optString("conclusion").takeIf { it.isNotBlank() && it != "null" },
+                    htmlUrl = run.optString("html_url")
+                )
+            }
+        }
+    }
 }

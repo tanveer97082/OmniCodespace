@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Cpu, Globe, Package, Smartphone, TerminalSquare, X } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
+import { validateWorkflowYaml } from '../utils/workflowValidation';
 
 interface BuildStudioModalProps {
   open: boolean;
   files: WorkspaceFile[];
+  githubRepo?: string;
   onClose: () => void;
   onRunTerminalCommand: (cmd: string) => void;
   onWriteAutoDocs: (readmeContent: string) => void;
@@ -13,6 +15,7 @@ interface BuildStudioModalProps {
 export const BuildStudioModal: React.FC<BuildStudioModalProps> = ({
   open,
   files,
+  githubRepo = '',
   onClose,
   onRunTerminalCommand,
   onWriteAutoDocs,
@@ -22,6 +25,16 @@ export const BuildStudioModal: React.FC<BuildStudioModalProps> = ({
   const [buildAab, setBuildAab] = useState(false);
   const [buildLog, setBuildLog] = useState<string>(
     'Universal Multi-Target Build Studio ready. Choose a native toolchain pipeline or generate README.md + Mermaid diagram.'
+  );
+  const [workflowRepo, setWorkflowRepo] = useState(githubRepo);
+  const [workflowFile, setWorkflowFile] = useState('build-release-apk.yml');
+  const [workflowBranch, setWorkflowBranch] = useState('main');
+  const [githubToken, setGithubToken] = useState('');
+  const [workflowStatus, setWorkflowStatus] = useState('');
+
+  const workflowFiles = useMemo(
+    () => files.filter((file) => /^\.github\/workflows\/.+\.ya?ml$/i.test(file.path)),
+    [files]
   );
 
   const detectedStack = useMemo(() => {
@@ -87,6 +100,77 @@ export const BuildStudioModal: React.FC<BuildStudioModalProps> = ({
     setBuildLog(
       `Generated README.md (${readme.length} chars) with Mermaid architecture diagram and opened it in the Code Editor.`
     );
+  };
+
+  const validateWorkflows = () => {
+    if (workflowFiles.length === 0) {
+      setWorkflowStatus('No .github/workflows/*.yml or *.yaml files are available in this workspace.');
+      return;
+    }
+    const results = workflowFiles.map((file) => validateWorkflowYaml(file.path, file.content));
+    setWorkflowStatus(
+      results
+        .map(({ path, valid, message }) => `${valid ? 'VALID' : 'INVALID'} · ${path} · ${message}`)
+        .join('\n')
+    );
+  };
+
+  const requestWorkflow = async (method: 'dispatch' | 'status') => {
+    const repo = workflowRepo.trim();
+    const token = githubToken.trim();
+    const workflow = workflowFile.trim();
+    const branch = workflowBranch.trim();
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+      setWorkflowStatus('Repository must use owner/repository format.');
+      return;
+    }
+    if (!/^[A-Za-z0-9_.-]+\.ya?ml$/i.test(workflow) || !branch || !token) {
+      setWorkflowStatus('Enter a workflow filename, branch, and GitHub token with Actions read/write access.');
+      return;
+    }
+
+    const [owner, name] = repo.split('/');
+    const apiUrl = `https://api.github.com/repos/${owner}/${name}/actions/workflows/${encodeURIComponent(workflow)}`;
+    setWorkflowStatus(method === 'dispatch' ? 'Dispatching workflow…' : 'Checking latest workflow run…');
+    try {
+      const response = await fetch(
+        method === 'dispatch' ? `${apiUrl}/dispatches` : `${apiUrl}/runs?branch=${encodeURIComponent(branch)}&per_page=1`,
+        {
+          method: method === 'dispatch' ? 'POST' : 'GET',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            ...(method === 'dispatch' ? { 'Content-Type': 'application/json' } : {}),
+          },
+          ...(method === 'dispatch' ? { body: JSON.stringify({ ref: branch }) } : {}),
+        }
+      );
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`GitHub API HTTP ${response.status}: ${detail}`);
+      }
+      if (method === 'dispatch') {
+        setWorkflowStatus('Workflow dispatched. Use Check Latest Run to monitor its status.');
+        return;
+      }
+      const result = (await response.json()) as {
+        workflow_runs?: Array<{
+          name?: string;
+          status?: string;
+          conclusion?: string | null;
+          html_url?: string;
+        }>;
+      };
+      const latest = result.workflow_runs?.[0];
+      setWorkflowStatus(
+        latest
+          ? `${latest.name ?? workflow}\nStatus: ${latest.status ?? 'unknown'}\nConclusion: ${latest.conclusion ?? 'pending'}\n${latest.html_url ?? ''}`
+          : `No runs found for ${workflow} on ${branch}.`
+      );
+    } catch (error) {
+      setWorkflowStatus(error instanceof Error ? error.message : 'GitHub Actions request failed.');
+    }
   };
 
   return (
@@ -189,6 +273,49 @@ export const BuildStudioModal: React.FC<BuildStudioModalProps> = ({
               </button>
             </div>
           </div>
+
+          <section className="p-3 bg-[#121212] border border-[#2A2A2A] space-y-2.5">
+            <div className="text-[#FFFFFF] font-bold">GitHub Actions · APK workflow</div>
+            <p className="text-[10px] text-[#888888]">
+              Validate local workflow YAML, dispatch a build, and check its latest run. The token stays in memory and is sent only to api.github.com.
+            </p>
+            <input
+              value={workflowRepo}
+              onChange={(event) => setWorkflowRepo(event.target.value)}
+              placeholder="owner/repository"
+              className="w-full h-8 px-2 bg-[#000000] border border-[#2A2A2A] text-[11px] text-[#FFFFFF] outline-none focus:border-[#FFFFFF]"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={workflowFile}
+                onChange={(event) => setWorkflowFile(event.target.value)}
+                placeholder="build-release-apk.yml"
+                className="h-8 px-2 bg-[#000000] border border-[#2A2A2A] text-[11px] text-[#FFFFFF] outline-none focus:border-[#FFFFFF]"
+              />
+              <input
+                value={workflowBranch}
+                onChange={(event) => setWorkflowBranch(event.target.value)}
+                placeholder="Branch (main)"
+                className="h-8 px-2 bg-[#000000] border border-[#2A2A2A] text-[11px] text-[#FFFFFF] outline-none focus:border-[#FFFFFF]"
+              />
+            </div>
+            <input
+              type="password"
+              value={githubToken}
+              onChange={(event) => setGithubToken(event.target.value)}
+              placeholder="GitHub token (workflow/actions permissions)"
+              autoComplete="off"
+              className="w-full h-8 px-2 bg-[#000000] border border-[#2A2A2A] text-[11px] text-[#FFFFFF] outline-none focus:border-[#FFFFFF]"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={validateWorkflows} className="h-7 px-2 border border-[#FFFFFF] text-[#FFFFFF]">Validate Local YAML</button>
+              <button type="button" onClick={() => void requestWorkflow('dispatch')} className="h-7 px-2 bg-[#FFFFFF] text-[#000000] font-bold">Run APK Workflow</button>
+              <button type="button" onClick={() => void requestWorkflow('status')} className="h-7 px-2 border border-[#2A2A2A] text-[#FFFFFF]">Check Latest Run</button>
+            </div>
+            {workflowStatus && (
+              <pre className="whitespace-pre-wrap break-words text-[10px] text-[#CCCCCC]">{workflowStatus}</pre>
+            )}
+          </section>
 
           {/* 2, 3, 4: Web, ARM64 Native, Python */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

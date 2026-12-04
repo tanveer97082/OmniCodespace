@@ -152,6 +152,7 @@ dependencies {
     implementation(libs.eclipse.jgit)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation("org.yaml:snakeyaml:2.3")
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
     implementation(libs.nanohttpd)

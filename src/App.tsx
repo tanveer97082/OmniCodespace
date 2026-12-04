@@ -68,6 +68,7 @@ export default function App() {
   const [activeFilePath, setActiveFilePath] = useState<string | null>(
     INITIAL_OPEN_TABS[0] ?? INITIAL_WORKSPACE_FILES[0]?.path ?? null
   );
+
   const [historyByFile, setHistoryByFile] = useState<Record<string, UndoState>>({});
 
   // Layout panels, unified control menu & modals
@@ -112,6 +113,8 @@ export default function App() {
       text: 'Phase 5 MCP Hub, Autonomous Goal Engine, Universal Build Studio & Multi-Agent Swarm ready. Type "help" for commands.',
     },
   ]);
+  const [pendingAiCommand, setPendingAiCommand] = useState<string | null>(null);
+  const [allowAiCommandsForSession, setAllowAiCommandsForSession] = useState(false);
 
   const terminalCounter = useRef(3);
   const appendTerminal = useCallback(
@@ -731,6 +734,31 @@ export default function App() {
     ]
   );
 
+  const requestAiTerminalCommand = useCallback(
+    (command: string) => {
+      const exactCommand = command.trim();
+      if (!exactCommand) return;
+      setShowTerminal(true);
+      if (allowAiCommandsForSession) {
+        handleExecuteCommand(exactCommand);
+      } else {
+        setPendingAiCommand(exactCommand);
+      }
+    },
+    [allowAiCommandsForSession, handleExecuteCommand]
+  );
+
+  const allowPendingAiCommand = useCallback(
+    (alwaysForSession: boolean) => {
+      if (!pendingAiCommand) return;
+      if (alwaysForSession) setAllowAiCommandsForSession(true);
+      const command = pendingAiCommand;
+      setPendingAiCommand(null);
+      handleExecuteCommand(command);
+    },
+    [handleExecuteCommand, pendingAiCommand]
+  );
+
   const handleScaffoldTemplate = useCallback(
     (projectName: string, template: TemplatePreset) => {
       const safeName = projectName.replace(/[^a-zA-Z0-9._-]/g, '-') || template.id;
@@ -782,7 +810,7 @@ export default function App() {
         </button>
 
         {/* 2) Compact Open Files Strip (shortened width leaving generous room for action icons) */}
-        <div className="flex-1 min-w-0 max-w-[44%] sm:max-w-[56%] flex items-center gap-1 overflow-x-auto no-scrollbar py-1">
+        <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar py-1">
           {openTabs.length === 0 ? (
             <span className="text-[10px] font-mono text-[#666666] px-1.5 truncate">
               No open files
@@ -795,14 +823,14 @@ export default function App() {
                 <div
                   key={tab.path}
                   onClick={() => handleOpenFile(tab.path)}
-                  className={`flex items-center gap-1 h-7 px-1.5 font-mono text-[10px] shrink-0 cursor-pointer border transition-colors ${
+                  className={`flex items-center gap-1 h-7 px-2 font-mono text-[10px] shrink-0 cursor-pointer border rounded-full transition-colors ${
                     isActive
                       ? 'bg-[#121212] border-[#FFFFFF] text-[#FFFFFF] font-bold'
                       : 'bg-[#000000] border-[#2A2A2A] text-[#9A9A9A] hover:border-[#666666] hover:text-[#FFFFFF]'
                   }`}
                 >
                   <FileCode2 className="w-3 h-3 shrink-0 text-[#888888]" />
-                  <span className="max-w-[82px] sm:max-w-[104px] truncate">
+                  <span className="max-w-[min(34vw,220px)] truncate">
                     {name}
                     {tab.isDirty ? '*' : ''}
                   </span>
@@ -822,9 +850,6 @@ export default function App() {
             })
           )}
         </div>
-
-        {/* Spacer pushes action icons cleanly to the right */}
-        <div className="flex-1" />
 
         {/* 3) Save File Icon Button (highlights crisp white when active file has unsaved changes) */}
         <button
@@ -848,10 +873,10 @@ export default function App() {
           onClick={() => setShowTerminal((v) => !v)}
           aria-label={showTerminal ? 'Hide Terminal' : 'Show Terminal'}
           title={showTerminal ? 'Hide Terminal' : 'Show Terminal'}
-          className={`h-7 w-7 shrink-0 flex items-center justify-center border transition-colors ${
+          className={`relative h-7 w-7 shrink-0 flex items-center justify-center border-b-2 border-x-0 border-t-0 transition-colors ${
             showTerminal
-              ? 'bg-[#FFFFFF] text-[#000000] border-[#FFFFFF]'
-              : 'bg-[#000000] text-[#FFFFFF] border-[#2A2A2A] hover:border-[#FFFFFF]'
+              ? 'bg-[#000000] text-[#FFFFFF] border-[#FFFFFF]'
+              : 'bg-[#000000] text-[#FFFFFF] border-transparent hover:border-[#FFFFFF]'
           }`}
         >
           <Terminal className="w-3.5 h-3.5" />
@@ -955,6 +980,9 @@ export default function App() {
                 onExecuteCommand={handleExecuteCommand}
                 onClear={() => setTerminalEntries([])}
                 onClose={() => setShowTerminal(false)}
+                pendingAiCommand={pendingAiCommand}
+                onAllowAiCommand={allowPendingAiCommand}
+                onDenyAiCommand={() => setPendingAiCommand(null)}
               />
             </div>
           )}
@@ -972,10 +1000,7 @@ export default function App() {
           handleSaveFile(path);
           handleOpenFile(path);
         }}
-        onRunTerminalCommand={(cmd) => {
-          setShowTerminal(true);
-          handleExecuteCommand(cmd);
-        }}
+        onRunTerminalCommand={requestAiTerminalCommand}
         onRunLspScan={handleRunLspScan}
       />
 
@@ -999,6 +1024,7 @@ export default function App() {
       <BuildStudioModal
         open={showBuildStudioModal}
         files={files}
+        githubRepo={authSession.githubRepo}
         onClose={() => setShowBuildStudioModal(false)}
         onRunTerminalCommand={(cmd) => {
           setShowTerminal(true);
@@ -1028,10 +1054,10 @@ export default function App() {
           handleSaveFile(activeFile.path);
           appendTerminal('info', `[AI Chat & Code Writer] Applied snippet into ${activeFile.path}`);
         }}
-        onRunInTerminal={(cmd) => {
-          setShowTerminal(true);
-          handleExecuteCommand(cmd);
-        }}
+        pendingTerminalCommand={pendingAiCommand}
+        onAllowTerminalCommand={allowPendingAiCommand}
+        onDenyTerminalCommand={() => setPendingAiCommand(null)}
+        onRunInTerminal={requestAiTerminalCommand}
       />
 
       {/* Single Unified Control Menu (Zero Duplicate Menus — Includes Inline Templates, Host & Vault) */}

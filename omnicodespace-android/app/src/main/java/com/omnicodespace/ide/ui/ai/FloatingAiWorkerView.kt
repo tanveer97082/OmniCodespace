@@ -37,8 +37,9 @@ enum class FloatingAiMode(val label: String, val systemInstruction: String) {
 }
 
 enum class AiContextScope(val label: String) {
-    CURRENT_FILE("@CurrentFile"),
-    WHOLE_REPO("@WholeRepo")
+    CURRENT_FILE("@file"),
+    WHOLE_REPO("@workspace"),
+    TERMINAL("@terminal")
 }
 
 /**
@@ -53,8 +54,8 @@ class FloatingAiWorkerView @JvmOverloads constructor(
 
     interface Listener {
         fun onMinimizeToBubble()
-        fun onToggleHalfScreen()
         fun onCloseWindow()
+        fun onOpenFineTune()
         fun onSendMessage(mode: FloatingAiMode, scope: AiContextScope, prompt: String)
         fun onApplyCodeToEditor(code: String)
         fun onRunCodeInTerminal(code: String)
@@ -69,6 +70,7 @@ class FloatingAiWorkerView @JvmOverloads constructor(
     private val scopePills: Map<AiContextScope, TextView>
 
     private var activeStreamingTextView: TextView? = null
+    private var terminalPermissionCard: View? = null
     private val streamingBuffer = StringBuilder()
 
     var activeMode: FloatingAiMode = FloatingAiMode.WRITE_CODE
@@ -100,7 +102,8 @@ class FloatingAiWorkerView @JvmOverloads constructor(
 
         scopePills = mapOf(
             AiContextScope.CURRENT_FILE to findViewById(R.id.pillScopeCurrentFile),
-            AiContextScope.WHOLE_REPO to findViewById(R.id.pillScopeWholeRepo)
+            AiContextScope.WHOLE_REPO to findViewById(R.id.pillScopeWholeRepo),
+            AiContextScope.TERMINAL to findViewById(R.id.pillScopeTerminal)
         )
         scopePills.forEach { (sc, tv) -> tv.setOnClickListener { selectScope(sc) } }
         selectScope(AiContextScope.CURRENT_FILE)
@@ -108,11 +111,11 @@ class FloatingAiWorkerView @JvmOverloads constructor(
         findViewById<View>(R.id.btnAiWorkerMinimizeBubble).setOnClickListener {
             listener?.onMinimizeToBubble()
         }
-        findViewById<View>(R.id.btnAiWorkerHalfScreen).setOnClickListener {
-            listener?.onToggleHalfScreen()
-        }
         findViewById<View>(R.id.btnAiWorkerClose).setOnClickListener {
             listener?.onCloseWindow()
+        }
+        findViewById<View>(R.id.btnAiWorkerFineTune).setOnClickListener {
+            listener?.onOpenFineTune()
         }
         findViewById<View>(R.id.btnAiWorkerSend).setOnClickListener {
             submitPrompt()
@@ -130,10 +133,36 @@ class FloatingAiWorkerView @JvmOverloads constructor(
     }
 
     private fun submitPrompt() {
-        val text = etPrompt.text?.toString().orEmpty().trim()
-        if (text.isBlank()) return
+        val originalPrompt = etPrompt.text?.toString().orEmpty().trim()
+        if (originalPrompt.isBlank()) return
+        val command = Regex("^/(explain|fix|tests|optimize|commit)\\b\\s*", RegexOption.IGNORE_CASE)
+            .find(originalPrompt)
+        val intent = command?.groupValues?.get(1)?.lowercase()
+        val mentionedScope = Regex("@(workspace|file|terminal)\\b", RegexOption.IGNORE_CASE)
+            .find(originalPrompt)?.groupValues?.get(1)?.lowercase()
+        if (mentionedScope != null) {
+            selectScope(
+                when (mentionedScope) {
+                    "workspace" -> AiContextScope.WHOLE_REPO
+                    "terminal" -> AiContextScope.TERMINAL
+                    else -> AiContextScope.CURRENT_FILE
+                }
+            )
+        }
+        val requestedMode = when (intent) {
+            "fix" -> FloatingAiMode.FIX_ERROR
+            "tests", "optimize" -> FloatingAiMode.WRITE_CODE
+            "explain", "commit" -> FloatingAiMode.CHAT
+            else -> activeMode
+        }
+        if (command != null) selectMode(requestedMode)
+        val text = if (command != null) {
+            "$intent: ${originalPrompt.removeRange(command.range).trim()}"
+        } else {
+            originalPrompt
+        }
         etPrompt.setText("")
-        appendUserMessage(activeMode, activeScope, text)
+        appendUserMessage(activeMode, activeScope, originalPrompt)
         listener?.onSendMessage(activeMode, activeScope, text)
     }
 
@@ -164,11 +193,62 @@ class FloatingAiWorkerView @JvmOverloads constructor(
     }
 
     fun setModelStatus(label: String) {
-        tvModelStatus.text = label
+        tvModelStatus.text = label.substringBefore(" •").trim()
     }
 
     fun setScopeInfo(label: String) {
         tvScopeInfo.text = label
+    }
+
+    fun showTerminalCommandPermission(
+        command: String,
+        onResolve: (allow: Boolean, alwaysForSession: Boolean) -> Unit
+    ) {
+        clearTerminalCommandPermission()
+        val density = resources.displayMetrics.density
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setBackgroundResource(R.drawable.bg_command_permission)
+            setPadding((8 * density).toInt(), (7 * density).toInt(), (8 * density).toInt(), (7 * density).toInt())
+        }
+        val commandText = TextView(context).apply {
+            text = "TERMINAL COMMAND PERMISSION\n$command"
+            typeface = Typeface.MONOSPACE
+            textSize = 10f
+            setTextColor(context.getColor(R.color.omni_pure_white))
+            setTextIsSelectable(true)
+        }
+        val actions = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+        }
+        fun action(label: String, allow: Boolean, always: Boolean = false): TextView =
+            TextView(context).apply {
+                text = label
+                typeface = Typeface.MONOSPACE
+                textSize = 9f
+                gravity = Gravity.CENTER
+                setTextColor(if (allow && !always) context.getColor(R.color.omni_pitch_black) else context.getColor(R.color.omni_pure_white))
+                setBackgroundResource(if (allow && !always) R.drawable.bg_white_button else R.drawable.bg_window_unfocused)
+                setPadding((6 * density).toInt(), (5 * density).toInt(), (6 * density).toInt(), (5 * density).toInt())
+                setOnClickListener { onResolve(allow, always) }
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = (4 * density).toInt()
+                }
+            }
+        actions.addView(action("Allow & Run", allow = true))
+        actions.addView(action("Allow Always for Session", allow = true, always = true))
+        actions.addView(action("Deny", allow = false))
+        card.addView(commandText)
+        card.addView(actions)
+        llChatStream.addView(card)
+        terminalPermissionCard = card
+        scrollToBottom()
+    }
+
+    fun clearTerminalCommandPermission() {
+        terminalPermissionCard?.let(llChatStream::removeView)
+        terminalPermissionCard = null
     }
 
     fun appendUserMessage(mode: FloatingAiMode, scope: AiContextScope, text: String) {
@@ -315,7 +395,7 @@ class FloatingAiWorkerView @JvmOverloads constructor(
             }
         }
 
-        // Code block header with [Apply to Editor] & [Run in Terminal] per block
+        // Keep generated changes reviewable and require an explicit accept action.
         val topBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -330,7 +410,7 @@ class FloatingAiWorkerView @JvmOverloads constructor(
             layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val btnApply = TextView(context).apply {
-            text = "Apply to Editor"
+            text = "Accept"
             typeface = Typeface.MONOSPACE
             textSize = 9.5f
             setTextColor(context.getColor(R.color.omni_pitch_black))
@@ -338,24 +418,24 @@ class FloatingAiWorkerView @JvmOverloads constructor(
             setPadding((6 * density).toInt(), (3 * density).toInt(), (6 * density).toInt(), (3 * density).toInt())
             setOnClickListener { listener?.onApplyCodeToEditor(code) }
         }
-        val btnRun = TextView(context).apply {
-            text = "Run in Terminal"
+        val btnReject = TextView(context).apply {
+            text = "Reject"
             typeface = Typeface.MONOSPACE
             textSize = 9.5f
-            setTextColor(context.getColor(R.color.syntax_type))
+            setTextColor(context.getColor(R.color.omni_pure_white))
             setBackgroundResource(R.drawable.bg_window_unfocused)
             setPadding((6 * density).toInt(), (3 * density).toInt(), (6 * density).toInt(), (3 * density).toInt())
             layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = (4 * density).toInt()
             }
-            setOnClickListener { listener?.onRunCodeInTerminal(code) }
+            setOnClickListener { box.visibility = View.GONE }
         }
         topBar.addView(tvLang)
         topBar.addView(btnApply)
-        topBar.addView(btnRun)
+        topBar.addView(btnReject)
 
         val tvCode = TextView(context).apply {
-            text = highlightVsCodeDarkPlus(code)
+            text = highlightVsCodeDarkPlus(code.lineSequence().joinToString("\n") { "+ $it" })
             typeface = Typeface.MONOSPACE
             textSize = 10.5f
             setBackgroundColor(Color.BLACK)

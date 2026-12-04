@@ -5,7 +5,7 @@
     android:background="@color/omni_pitch_black"
     android:orientation="vertical">
 
-    <!-- Compact Header: Kaggle Model Status + Minimize (—), Expand/Half-Screen, Close (×) -->
+    <!-- Minimal model badge, fine-tuning settings, minimize, and close controls. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="36dp"
@@ -28,6 +28,19 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/btnAiWorkerFineTune"
+            android:layout_width="26dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:contentDescription="Fine-Tune and LoRA Configuration"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="⚙"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <TextView
             android:id="@+id/btnAiWorkerMinimizeBubble"
             android:layout_width="26dp"
             android:layout_height="24dp"
@@ -37,19 +50,6 @@
             android:fontFamily="monospace"
             android:gravity="center"
             android:text="—"
-            android:textColor="@color/omni_pure_white"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/btnAiWorkerHalfScreen"
-            android:layout_width="26dp"
-            android:layout_height="24dp"
-            android:layout_marginEnd="4dp"
-            android:background="@drawable/bg_window_unfocused"
-            android:contentDescription="Expand Half-Screen"
-            android:fontFamily="monospace"
-            android:gravity="center"
-            android:text="⤢"
             android:textColor="@color/omni_pure_white"
             android:textSize="11sp" />
 
@@ -203,6 +203,19 @@
                 android:gravity="center"
                 android:paddingHorizontal="7dp"
                 android:text="\@WholeRepo"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="9.5sp" />
+
+            <TextView
+                android:id="@+id/pillScopeTerminal"
+                android:layout_width="wrap_content"
+                android:layout_height="22dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:text="\@terminal"
                 android:textColor="@color/omni_pure_white"
                 android:textSize="9.5sp" />
 

@@ -30,10 +30,8 @@ import com.omnicodespace.ide.terminal.TerminalSessionManager
  * Custom Native Android Terminal Emulator View (XML + RecyclerView + Java TerminalSessionManager).
  * Layout stack (top to bottom):
  * 1) Terminal Header Bar (`Terminal /system/bin/sh` + session tabs)
- * 2) Expanded Horizontally Scrollable Shortcut Bar (Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+L, Esc, Tab,
- *    Up, Down, Left, Right, Home, End, |, /, -, ~, &&, Run Gradle Check)
- * 3) Top-Positioned Command Input Prompt Row (`omni:local$ `)
- * 4) ANSI Output Stream RecyclerView
+ * 2) ANSI Output Stream RecyclerView
+ * 3) Bottom Interactive Shell Prompt (`omni:local$ `)
  */
 class NativeTerminalView @JvmOverloads constructor(
     context: Context,
@@ -45,12 +43,12 @@ class NativeTerminalView @JvmOverloads constructor(
     private val btnNewSession: TextView
     private val recyclerView: RecyclerView
     private val etInput: EditText
-    private val virtualKeysContainer: LinearLayout
 
     private val sessionBuffers = LinkedHashMap<String, MutableList<SpannableStringBuilder>>()
     private val sessionOrder = mutableListOf<String>()
     private var activeSessionId: String? = null
     private var sessionManager: TerminalSessionManager? = null
+    private var commandPermissionCard: LinearLayout? = null
 
     private val commandHistory = mutableListOf<String>()
     private var historyIndex = -1
@@ -69,7 +67,6 @@ class NativeTerminalView @JvmOverloads constructor(
         btnNewSession = findViewById(R.id.btnNewTerminalSession)
         recyclerView = findViewById(R.id.rvTerminalOutput)
         etInput = findViewById(R.id.etTerminalInput)
-        virtualKeysContainer = findViewById(R.id.terminalVirtualKeysContainer)
 
         recyclerView.layoutManager = LinearLayoutManager(context).apply {
             stackFromEnd = false
@@ -77,7 +74,6 @@ class NativeTerminalView @JvmOverloads constructor(
         recyclerView.adapter = lineAdapter
 
         setupPinchToZoom()
-        setupVirtualKeyBar()
         setupInputHandlers()
     }
 
@@ -146,6 +142,62 @@ class NativeTerminalView @JvmOverloads constructor(
         sessionManager?.sendCommand(sid, command)
     }
 
+    fun sendVirtualKey(label: String) = handleVirtualKey(label)
+
+    fun showCommandPermission(
+        command: String,
+        onAllow: (Boolean) -> Unit,
+        onDeny: () -> Unit
+    ) {
+        clearCommandPermission()
+        val density = resources.displayMetrics.density
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setBackgroundResource(R.drawable.bg_command_permission)
+            setPadding((8 * density).toInt(), (6 * density).toInt(), (8 * density).toInt(), (6 * density).toInt())
+        }
+        val commandView = TextView(context).apply {
+            text = "AI terminal command:\n$command"
+            typeface = Typeface.MONOSPACE
+            textSize = 10f
+            setTextColor(context.getColor(R.color.omni_pure_white))
+            setTextIsSelectable(true)
+        }
+        val actions = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+        }
+        fun action(label: String, always: Boolean? = null, deny: Boolean = false): TextView =
+            TextView(context).apply {
+                text = label
+                typeface = Typeface.MONOSPACE
+                textSize = 9f
+                gravity = Gravity.CENTER
+                setTextColor(context.getColor(R.color.omni_pure_white))
+                setBackgroundResource(if (always == false) R.drawable.bg_white_button else R.drawable.bg_window_unfocused)
+                if (always == false) setTextColor(context.getColor(R.color.omni_pitch_black))
+                setPadding((7 * density).toInt(), (5 * density).toInt(), (7 * density).toInt(), (5 * density).toInt())
+                setOnClickListener {
+                    if (deny) onDeny() else onAllow(always == true)
+                }
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = (4 * density).toInt()
+                }
+            }
+        actions.addView(action("Allow & Run", always = false))
+        actions.addView(action("Allow Always for Session", always = true))
+        actions.addView(action("Deny", deny = true))
+        card.addView(commandView)
+        card.addView(actions)
+        addView(card, 1, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        commandPermissionCard = card
+    }
+
+    fun clearCommandPermission() {
+        commandPermissionCard?.let { removeView(it) }
+        commandPermissionCard = null
+    }
+
     private fun switchToSession(sessionId: String) {
         activeSessionId = sessionId
         historyIndex = -1
@@ -205,38 +257,6 @@ class NativeTerminalView @JvmOverloads constructor(
         recyclerView.setOnTouchListener { _, event ->
             scaleDetector.onTouchEvent(event)
             false
-        }
-    }
-
-    private fun setupVirtualKeyBar() {
-        val keys = listOf(
-            "Ctrl+C", "Ctrl+D", "Ctrl+Z", "Ctrl+L",
-            "Esc", "Tab",
-            "Up", "Down", "Left", "Right",
-            "Home", "End",
-            "|", "/", "-", "~", "&&",
-            "Run Gradle Check"
-        )
-        val density = resources.displayMetrics.density
-
-        keys.forEach { keyLabel ->
-            val keyView = TextView(context).apply {
-                text = keyLabel
-                textSize = 11f
-                typeface = Typeface.MONOSPACE
-                gravity = Gravity.CENTER
-                setTextColor(context.getColor(R.color.omni_pure_white))
-                setBackgroundResource(
-                    if (keyLabel == "Run Gradle Check") R.drawable.bg_window_focused
-                    else R.drawable.bg_surface_bordered
-                )
-                setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
-                setOnClickListener { handleVirtualKey(keyLabel) }
-            }
-            val lp = LayoutParams(LayoutParams.WRAP_CONTENT, (26 * density).toInt()).apply {
-                marginEnd = (6 * density).toInt()
-            }
-            virtualKeysContainer.addView(keyView, lp)
         }
     }
 
