@@ -6,6 +6,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.auth.providers.builtin.IDToken
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -57,20 +58,26 @@ class WorkspaceSyncRepository @Inject constructor(
     /**
      * Native Google IDToken sign-in directly into Supabase Auth (zero browser redirect).
      */
-    suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): Result<String> =
-        runCatching {
-            supabase.auth.signInWith(IDToken) {
-                this.idToken = idToken
-                this.provider = Google
-                if (rawNonce != null) {
-                    this.nonce = rawNonce
-                }
+    suspend fun signInWithGoogleIdToken(
+        idToken: String,
+        rawNonce: String? = null
+    ): Result<String> = try {
+        supabase.auth.signInWith(IDToken) {
+            this.idToken = idToken
+            this.provider = Google
+            if (rawNonce != null) {
+                this.nonce = rawNonce
             }
-            val userId = supabase.auth.currentUserOrNull()?.id
-                ?: error("Supabase session established without user ID")
-            tokenVault.setWorkspaceMode("CLOUD")
-            userId
         }
+        val userId = supabase.auth.currentUserOrNull()?.id
+            ?: error("Supabase session established without user ID")
+        tokenVault.setWorkspaceMode("CLOUD")
+        Result.success(userId)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 
     /**
      * Persists linked GitHub repository metadata into Supabase `user_workspaces` table

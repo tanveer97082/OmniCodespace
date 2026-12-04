@@ -16,10 +16,15 @@ class TemplateAdapter(
 ) : RecyclerView.Adapter<TemplateAdapter.TemplateViewHolder>() {
 
     private val items = mutableListOf<ProjectTemplate>()
+    private var installedToolchainIds: Set<String> = emptySet()
 
-    fun submitList(templates: List<ProjectTemplate>) {
+    fun submitList(
+        templates: List<ProjectTemplate>,
+        installedToolchainIds: Set<String> = this.installedToolchainIds
+    ) {
         items.clear()
         items.addAll(templates)
+        this.installedToolchainIds = installedToolchainIds
         notifyDataSetChanged()
     }
 
@@ -32,14 +37,15 @@ class TemplateAdapter(
     override fun onBindViewHolder(holder: TemplateViewHolder, position: Int) {
         val template = items[position]
         holder.tvTitle.text = template.title
-        holder.tvCategory.text = buildString {
-            append(template.categoryTag)
-            if (template.requiredToolchainId != null) {
-                append(" · requires ")
-                append(template.requiredToolchainId)
-            }
-        }
+        holder.tvCategory.text = template.categoryTag
         holder.tvDescription.text = template.description
+        holder.tvRuntime.text = template.requiredToolchainId?.let { toolchainId ->
+            if (toolchainId in installedToolchainIds) {
+                "Installed ✓ · $toolchainId"
+            } else {
+                "Auto-Install Runtime · $toolchainId"
+            }
+        } ?: "No runtime required"
         holder.btnScaffold.setOnClickListener { onScaffoldClick(template) }
     }
 
@@ -49,6 +55,7 @@ class TemplateAdapter(
         val tvTitle: TextView = itemView.findViewById(R.id.tvTemplateTitle)
         val tvCategory: TextView = itemView.findViewById(R.id.tvTemplateCategory)
         val tvDescription: TextView = itemView.findViewById(R.id.tvTemplateDescription)
+        val tvRuntime: TextView = itemView.findViewById(R.id.tvTemplateRuntime)
         val btnScaffold: TextView = itemView.findViewById(R.id.btnScaffoldTemplate)
     }
 }

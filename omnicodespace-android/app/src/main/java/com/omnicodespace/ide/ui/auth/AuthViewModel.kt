@@ -3,15 +3,8 @@ package com.omnicodespace.ide.ui.auth
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.omnicodespace.ide.BuildConfig
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
 import com.omnicodespace.ide.data.supabase.WorkspaceSyncRepository
 import com.omnicodespace.ide.security.SecureTokenVault
@@ -22,8 +15,9 @@ import io.github.jan.supabase.auth.providers.Github
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.security.MessageDigest
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 
@@ -43,7 +37,9 @@ sealed interface AuthUiState {
         val userId: String,
         val email: String,
         val githubConnected: Boolean,
-        val githubUsername: String? = null
+        val githubUsername: String? = null,
+        val displayName: String? = null,
+        val photoUrl: String? = null
     ) : AuthUiState
 }
 
@@ -52,7 +48,8 @@ class AuthViewModel @Inject constructor(
     private val supabase: SupabaseClient,
     private val syncRepository: WorkspaceSyncRepository,
     private val localWorkspaceManager: LocalWorkspaceManager,
-    private val tokenVault: SecureTokenVault
+    private val tokenVault: SecureTokenVault,
+    private val googleAuthController: GoogleAuthController
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<AuthUiState>(AuthUiState.Unauthenticated())
@@ -67,9 +64,12 @@ class AuthViewModel @Inject constructor(
         if (currentUser != null) {
             _uiState.value = AuthUiState.Authenticated(
                 userId = currentUser.id,
-                email = currentUser.email.orEmpty(),
+                email = currentUser.email?.takeIf { it.isNotBlank() }
+                    ?: tokenVault.getGoogleEmail().orEmpty(),
                 githubConnected = !tokenVault.getGitHubProviderToken().isNullOrBlank(),
-                githubUsername = tokenVault.getGitHubUsername()
+                githubUsername = tokenVault.getGitHubUsername(),
+                displayName = tokenVault.getGoogleDisplayName(),
+                photoUrl = tokenVault.getGooglePhotoUrl()
             )
         } else if (tokenVault.getWorkspaceMode() == "LOCAL") {
             enterLocalFirstMode()
@@ -77,8 +77,7 @@ class AuthViewModel @Inject constructor(
     }
 
     /**
-     * In-App Native Google Login using Android CredentialManager + GetGoogleIdOption.
-     * Opens the native Android bottom sheet listing device Gmail accounts with ZERO browser redirect.
+     * Opens the native Credential Manager account chooser without leaving the app.
      */
     fun signInWithNativeGoogle(activity: Activity) {
         viewModelScope.launch {
@@ -90,46 +89,31 @@ class AuthViewModel @Inject constructor(
 
             try {
                 val rawNonce = UUID.randomUUID().toString()
-                val hashedNonce = sha256Hex(rawNonce)
-
-                val googleIdOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
-                    .setAutoSelectEnabled(false)
-                    .setNonce(hashedNonce)
-                    .build()
-
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
-                    .build()
-
-                val credentialManager = CredentialManager.create(activity)
-                val result = credentialManager.getCredential(activity, request)
-                val credential = result.credential
-
-                if (credential is CustomCredential &&
-                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                ) {
-                    val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                    val idToken = googleIdTokenCredential.idToken
-
-                    syncRepository.signInWithGoogleIdToken(idToken, rawNonce)
-                        .onSuccess { userId ->
-                            _uiState.value = AuthUiState.Authenticated(
-                                userId = userId,
-                                email = googleIdTokenCredential.id,
-                                githubConnected = !tokenVault.getGitHubProviderToken().isNullOrBlank(),
-                                githubUsername = tokenVault.getGitHubUsername()
-                            )
-                        }
-                        .onFailure { err ->
-                            reportAuthError(previousState, err.message ?: "Supabase IDToken exchange failed")
-                        }
-                } else {
-                    reportAuthError(previousState, "Unsupported credential returned by Android system")
-                }
-            } catch (e: GetCredentialException) {
-                reportAuthError(previousState, e.localizedMessage ?: "Google account picker canceled")
+                val account = googleAuthController.requestAccount(activity, rawNonce)
+                syncRepository.signInWithGoogleIdToken(account.idToken, rawNonce)
+                    .onSuccess { userId ->
+                        tokenVault.saveGoogleAccount(
+                            account.idToken,
+                            account.email,
+                            account.displayName,
+                            account.photoUrl
+                        )
+                        _uiState.value = AuthUiState.Authenticated(
+                            userId = userId,
+                            email = account.email,
+                            githubConnected = !tokenVault.getGitHubProviderToken().isNullOrBlank(),
+                            githubUsername = tokenVault.getGitHubUsername(),
+                            displayName = account.displayName,
+                            photoUrl = account.photoUrl
+                        )
+                    }
+                    .onFailure { error ->
+                        reportAuthError(previousState, readableAuthError(error))
+                    }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                reportAuthError(previousState, readableAuthError(error))
             }
         }
     }
@@ -189,7 +173,9 @@ class AuthViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { supabase.auth.signOut() }
             tokenVault.clearAllTokens()
-            _uiState.value = AuthUiState.Unauthenticated()
+            tokenVault.setWorkspaceMode("LOCAL")
+            val project = localWorkspaceManager.indexDefaultLocalProject()
+            _uiState.value = AuthUiState.LocalMode(workspacePath = project.rootPath)
         }
     }
 
@@ -200,8 +186,20 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    private fun sha256Hex(input: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(input.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+    private fun readableAuthError(error: Throwable): String {
+        if (error is GoogleSignInCancelledException) {
+            return "Google sign-in was canceled. You can try again or continue working locally."
+        }
+        val causeChain = generateSequence(error) { it.cause }
+        if (causeChain.any {
+                it is IOException ||
+                    it.javaClass.simpleName.contains("timeout", ignoreCase = true) ||
+                    it.javaClass.simpleName.contains("network", ignoreCase = true)
+            }
+        ) {
+            return "Network error during Google sign-in. Check your connection and try again."
+        }
+        return error.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: "Google sign-in failed. Please try again or continue working locally."
+    }
 }

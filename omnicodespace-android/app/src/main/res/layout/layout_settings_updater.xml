@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="ACCOUNT"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_window_focused"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/tvGoogleProfileAvatar"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="G"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvGoogleProfileName"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Work locally"
+                    android:textColor="@color/omni_pure_white"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvGoogleProfileEmail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="No Google account linked"
+                    android:textColor="@color/omni_muted_text"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLinkGoogleAccount"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_white_button"
+                android:text="Continue with Google"
+                android:textAllCaps="false"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnSignOutGoogle"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_focused"
+                android:text="Sign Out"
+                android:textAllCaps="false"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvGoogleAccountStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="16dp"
+            android:background="@color/omni_divider_gray" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="APP UPDATES &amp; VERSION"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvInstalledAppVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switchAutoCheckUpdates"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Check for updates when Settings opens"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp"
+            app:thumbTint="@color/omni_pure_white"
+            app:trackTint="@color/omni_divider_gray" />
+
+        <Button
+            android:id="@+id/btnCheckAppUpdates"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_window_focused"
+            android:text="Check for Updates"
+            android:textAllCaps="false"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvAppUpdateStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tvAppUpdateNotes"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:maxHeight="180dp"
+            android:padding="10dp"
+            android:scrollbars="vertical"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/progressAppUpdateDownload"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="10dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progressTint="@color/omni_pure_white"
+            android:progressBackgroundTint="@color/omni_divider_gray"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnDownloadInstallUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_white_button"
+            android:enabled="false"
+            android:text="Download &amp; Install Update"
+            android:textAllCaps="false"
+            android:textColor="@color/omni_pitch_black"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
+</ScrollView>

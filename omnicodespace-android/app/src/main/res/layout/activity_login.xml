@@ -48,6 +48,15 @@
             android:textColor="@color/omni_pitch_black"
             android:textSize="14sp" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="Choose any Google account on this device. No browser redirect."
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp" />
+
         <Button
             android:id="@+id/btnSkipLoginLocal"
             android:layout_width="match_parent"
@@ -75,8 +84,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
+            android:accessibilityLiveRegion="polite"
             android:fontFamily="monospace"
-            android:textColor="@color/syntax_string"
+            android:gravity="center"
+            android:textColor="@color/omni_pure_white"
             android:textSize="12sp"
             android:visibility="gone" />
     </LinearLayout>

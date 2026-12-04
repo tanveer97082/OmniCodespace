@@ -6,6 +6,9 @@
     <files-path
         name="fine_tune_exports"
         path="exports/" />
+    <external-files-path
+        name="app_updates"
+        path="Download/" />
     <cache-path
         name="zip_exports"
         path="exports/" />

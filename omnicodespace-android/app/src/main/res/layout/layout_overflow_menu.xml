@@ -253,5 +253,17 @@
             android:text="Workspace Mode (Local / Cloud)"
             android:textColor="@color/omni_pure_white"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuSettings"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Settings · Account &amp; App Updates"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

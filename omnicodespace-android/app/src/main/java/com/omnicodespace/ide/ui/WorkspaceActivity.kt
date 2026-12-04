@@ -8,8 +8,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.Settings
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -29,6 +31,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -46,7 +49,8 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.tabs.TabLayout
+import com.google.android.material.switchmaterial.SwitchMaterial
+import com.omnicodespace.ide.BuildConfig
 import com.omnicodespace.ide.R
 import com.omnicodespace.ide.data.agents.AgentSwarmOrchestrator
 import com.omnicodespace.ide.data.ai.AiChatStreamClient
@@ -54,6 +58,8 @@ import com.omnicodespace.ide.data.ai.AiStreamEvent
 import com.omnicodespace.ide.data.ai.ExtractedCodeBlock
 import com.omnicodespace.ide.data.ai.KaggleApiManager
 import com.omnicodespace.ide.data.ai.FineTuneManager
+import com.omnicodespace.ide.data.updates.AppReleaseUpdate
+import com.omnicodespace.ide.data.updates.AppUpdateManager
 import com.omnicodespace.ide.data.autonomous.AutomationWorker
 import com.omnicodespace.ide.data.autonomous.AutonomousGoalEngine
 import com.omnicodespace.ide.data.autonomous.AutonomousRunConfig
@@ -69,8 +75,8 @@ import com.omnicodespace.ide.data.mcp.CustomAgentSkill
 import com.omnicodespace.ide.data.mcp.McpHostManager
 import com.omnicodespace.ide.data.shadow.ShadowStageReport
 import com.omnicodespace.ide.data.shadow.ShadowWorkspaceManager
-import com.omnicodespace.ide.data.templates.TemplateGroup
 import com.omnicodespace.ide.data.templates.TemplateRepository
+import com.omnicodespace.ide.data.templates.ProjectTemplate
 import com.omnicodespace.ide.data.toolchains.ActiveFileRunner
 import com.omnicodespace.ide.security.SecretsVaultManager
 import com.omnicodespace.ide.server.WebIdeHostService
@@ -86,7 +92,8 @@ import com.omnicodespace.ide.ui.editor.EditorViewModel
 import com.omnicodespace.ide.ui.explorer.ExplorerAdapter
 import com.omnicodespace.ide.ui.explorer.WorkspaceViewModel
 import com.omnicodespace.ide.ui.secrets.SecretsAdapter
-import com.omnicodespace.ide.ui.templates.TemplateAdapter
+import com.omnicodespace.ide.ui.templates.TemplatePickerDialogFragment
+import com.omnicodespace.ide.ui.templates.TemplatePickerHost
 import com.omnicodespace.ide.ui.terminal.NativeTerminalView
 import com.omnicodespace.ide.ui.toolchains.ToolchainAdapter
 import com.omnicodespace.ide.ui.toolchains.ToolchainViewModel
@@ -95,6 +102,7 @@ import com.omnicodespace.ide.util.QrCodeGenerator
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,7 +116,7 @@ import kotlin.math.abs
  * Zero Jetpack Compose, zero WebView wrappers.
  */
 @AndroidEntryPoint
-class WorkspaceActivity : AppCompatActivity() {
+class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
     private val authViewModel: AuthViewModel by viewModels()
     private val workspaceViewModel: WorkspaceViewModel by viewModels()
@@ -131,6 +139,7 @@ class WorkspaceActivity : AppCompatActivity() {
     @Inject lateinit var universalBuilderManager: UniversalBuilderManager
     @Inject lateinit var workflowValidationManager: WorkflowValidationManager
     @Inject lateinit var workspaceSyncRepository: WorkspaceSyncRepository
+    @Inject lateinit var appUpdateManager: AppUpdateManager
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var windowManager: FloatingWindowManager
@@ -505,7 +514,7 @@ class WorkspaceActivity : AppCompatActivity() {
         // 2. TEMPLATES & SCAFFOLDING
         menuView.findViewById<View>(R.id.menuTemplates).setOnClickListener {
             popup.dismiss()
-            openTemplatePickerFloatingWindow()
+            TemplatePickerDialogFragment().show(supportFragmentManager, "template-gallery")
         }
 
         // 3. COMPUTE & AI
@@ -549,12 +558,224 @@ class WorkspaceActivity : AppCompatActivity() {
             popup.dismiss()
             handleCloudSyncAction()
         }
+        menuView.findViewById<View>(R.id.menuSettings).setOnClickListener {
+            popup.dismiss()
+            openSettingsDialog()
+        }
         tvMode.setOnClickListener {
             popup.dismiss()
-            authViewModel.signInWithNativeGoogle(this)
+            if (authState is AuthUiState.Authenticated) {
+                openSettingsDialog()
+            } else {
+                authViewModel.signInWithNativeGoogle(this)
+            }
         }
 
         popup.showAsDropDown(anchor, 0, (4 * density).toInt(), Gravity.END)
+    }
+
+    private fun openSettingsDialog() {
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_settings_updater, null)
+        val profileAvatar = view.findViewById<TextView>(R.id.tvGoogleProfileAvatar)
+        val profileName = view.findViewById<TextView>(R.id.tvGoogleProfileName)
+        val profileEmail = view.findViewById<TextView>(R.id.tvGoogleProfileEmail)
+        val accountStatus = view.findViewById<TextView>(R.id.tvGoogleAccountStatus)
+        val linkGoogle = view.findViewById<View>(R.id.btnLinkGoogleAccount)
+        val signOut = view.findViewById<View>(R.id.btnSignOutGoogle)
+        val installedVersion = view.findViewById<TextView>(R.id.tvInstalledAppVersion)
+        val autoCheck = view.findViewById<SwitchMaterial>(R.id.switchAutoCheckUpdates)
+        val checkUpdates = view.findViewById<View>(R.id.btnCheckAppUpdates)
+        val updateStatus = view.findViewById<TextView>(R.id.tvAppUpdateStatus)
+        val updateNotes = view.findViewById<TextView>(R.id.tvAppUpdateNotes)
+        val downloadProgress = view.findViewById<ProgressBar>(R.id.progressAppUpdateDownload)
+        val downloadInstall = view.findViewById<View>(R.id.btnDownloadInstallUpdate)
+        var availableUpdate: AppReleaseUpdate? = null
+        var verifiedApk: File? = null
+        var updateJob: Job? = null
+
+        installedVersion.text =
+            "Installed ${BuildConfig.VERSION_NAME} · versionCode ${BuildConfig.VERSION_CODE}"
+        autoCheck.isChecked = appUpdateManager.isAutoCheckEnabled()
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(view)
+            .setNegativeButton("Close", null)
+            .create()
+
+        fun renderAccount(state: AuthUiState) {
+            when (state) {
+                is AuthUiState.Authenticated -> {
+                    profileName.text = state.displayName?.takeIf { it.isNotBlank() } ?: "Google account"
+                    profileEmail.text = state.email
+                    profileAvatar.text = state.displayName?.firstOrNull()?.uppercase()
+                        ?: state.email.firstOrNull()?.uppercase()
+                        ?: "G"
+                    linkGoogle.visibility = View.GONE
+                    linkGoogle.isEnabled = false
+                    signOut.visibility = View.VISIBLE
+                    accountStatus.visibility = View.GONE
+                }
+                is AuthUiState.LocalMode -> {
+                    profileName.text = "Work locally"
+                    profileEmail.text = "No Google account linked"
+                    profileAvatar.text = "G"
+                    linkGoogle.visibility = View.VISIBLE
+                    linkGoogle.isEnabled = !state.isUpgrading
+                    signOut.visibility = View.GONE
+                    accountStatus.text = if (state.isUpgrading) {
+                        "Opening the Google account chooser..."
+                    } else {
+                        state.errorMessage.orEmpty()
+                    }
+                    accountStatus.visibility =
+                        if (state.isUpgrading || !state.errorMessage.isNullOrBlank()) View.VISIBLE else View.GONE
+                }
+                is AuthUiState.Unauthenticated -> {
+                    profileName.text = "Sign in to sync"
+                    profileEmail.text = "No Google account linked"
+                    profileAvatar.text = "G"
+                    linkGoogle.visibility = View.VISIBLE
+                    linkGoogle.isEnabled = !state.isLoading
+                    signOut.visibility = View.GONE
+                    accountStatus.text = when {
+                        state.isLoading -> "Opening the Google account chooser..."
+                        else -> state.errorMessage.orEmpty()
+                    }
+                    accountStatus.visibility =
+                        if (state.isLoading || !state.errorMessage.isNullOrBlank()) View.VISIBLE else View.GONE
+                }
+            }
+        }
+
+        val authStateJob = lifecycleScope.launch {
+            authViewModel.uiState.collect { state -> renderAccount(state) }
+        }
+        dialog.setOnDismissListener {
+            authStateJob.cancel()
+            updateJob?.cancel()
+        }
+        dialog.setOnShowListener {
+            autoCheck.setOnCheckedChangeListener { _, enabled ->
+                appUpdateManager.setAutoCheckEnabled(enabled)
+            }
+            linkGoogle.setOnClickListener {
+                authViewModel.signInWithNativeGoogle(this)
+            }
+            signOut.setOnClickListener {
+                authViewModel.signOut()
+            }
+
+            fun checkLatestRelease() {
+                updateJob?.cancel()
+                availableUpdate = null
+                downloadInstall.isEnabled = false
+                downloadInstall.visibility = View.GONE
+                updateNotes.visibility = View.GONE
+                downloadProgress.visibility = View.GONE
+                updateStatus.text = "Checking GitHub Releases..."
+                updateJob = lifecycleScope.launch {
+                    appUpdateManager.checkForUpdate(BuildConfig.VERSION_NAME)
+                        .onSuccess { update ->
+                            if (!dialog.isShowing) return@onSuccess
+                            if (update == null) {
+                                updateStatus.text = "You're running the latest available release."
+                                return@onSuccess
+                            }
+                            availableUpdate = update
+                            updateNotes.text = update.notes.ifBlank { "No release notes were provided." }
+                            updateNotes.visibility = View.VISIBLE
+                            downloadInstall.visibility = View.VISIBLE
+                            downloadInstall.isEnabled = update.sha256 != null
+                            updateStatus.text = if (update.sha256 != null) {
+                                "Update ${update.tagName} is available · ${update.assetName}"
+                            } else {
+                                "Update ${update.tagName} found, but GitHub did not publish an APK SHA-256 digest. Installation is disabled until the release is verifiable."
+                            }
+                        }
+                        .onFailure { error ->
+                            if (dialog.isShowing) {
+                                updateStatus.text = "Update check failed: ${error.localizedMessage ?: "Unknown error"}"
+                            }
+                        }
+                }
+            }
+
+            checkUpdates.setOnClickListener { checkLatestRelease() }
+            downloadInstall.setOnClickListener {
+                val update = availableUpdate ?: return@setOnClickListener
+                verifiedApk?.takeIf { it.isFile }?.let { apk ->
+                    installDownloadedUpdate(apk, updateStatus)
+                    return@setOnClickListener
+                }
+                downloadInstall.isEnabled = false
+                downloadProgress.progress = 0
+                downloadProgress.visibility = View.VISIBLE
+                updateStatus.text = "Downloading and verifying ${update.assetName}..."
+                updateJob?.cancel()
+                updateJob = lifecycleScope.launch {
+                    appUpdateManager.downloadUpdate(update) { downloaded, total ->
+                        runOnUiThread {
+                            if (dialog.isShowing && total > 0) {
+                                downloadProgress.progress =
+                                    ((downloaded.toDouble() / total) * 100).toInt().coerceIn(0, 100)
+                                updateStatus.text =
+                                    "Downloading ${downloaded / 1024} / ${total / 1024} KB · verifying SHA-256"
+                            }
+                        }
+                    }.onSuccess { apk ->
+                        if (!dialog.isShowing) return@onSuccess
+                        verifiedApk = apk
+                        downloadProgress.progress = 100
+                        updateStatus.text = "APK integrity verified. Opening Android installer..."
+                        downloadInstall.isEnabled = true
+                        installDownloadedUpdate(apk, updateStatus)
+                    }.onFailure { error ->
+                        if (dialog.isShowing) {
+                            downloadInstall.isEnabled = true
+                            updateStatus.text = "Update download failed: ${error.localizedMessage ?: "Unknown error"}"
+                        }
+                    }
+                }
+            }
+            if (autoCheck.isChecked) checkLatestRelease()
+        }
+        dialog.show()
+    }
+
+    private fun installDownloadedUpdate(apk: File, statusView: TextView) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            statusView.text = "Allow installs from OmniCodespace in Android settings, then tap Download & Install again."
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (error: Exception) {
+                statusView.text = "Could not open Android install-permission settings: ${error.localizedMessage}"
+            }
+            return
+        }
+
+        try {
+            val apkUri = FileProvider.getUriForFile(
+                this,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                apk
+            )
+            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = apkUri
+                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                putExtra(Intent.EXTRA_RETURN_RESULT, true)
+            }
+            startActivity(installIntent)
+        } catch (error: Exception) {
+            statusView.text = "Could not open Android's package installer: ${error.localizedMessage}"
+        }
     }
 
     private fun handleCloudSyncAction() {
@@ -1683,93 +1904,42 @@ class WorkspaceActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun openTemplatePickerFloatingWindow(): FloatingWindowManager.ManagedWindow {
-        val view = LayoutInflater.from(this).inflate(R.layout.layout_template_picker, null)
-        val etProjectName = view.findViewById<EditText>(R.id.etTemplateProjectName)
-        val etSearch = view.findViewById<EditText>(R.id.etTemplateSearch)
-        val filterTabs = view.findViewById<TabLayout>(R.id.templateFilterTabs)
-        val rv = view.findViewById<RecyclerView>(R.id.rvTemplates)
+    override fun createProjectFromTemplate(template: ProjectTemplate, projectName: String) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                localWorkspaceManager.ensureWorkspaceStructure()
+                templateRepository.scaffold(
+                    localWorkspaceManager.localWorkspaceRoot,
+                    projectName,
+                    template
+                )
+            }
+            workspaceViewModel.refreshTree()
+            codebaseIndexer.indexWorkspace(localWorkspaceManager.localWorkspaceRoot)
+            val editorWin = openEditorFloatingWindow()
+            editorViewModel.openFile(result.entryFile)
+            windowManager.focusWindow(editorWin)
+            Toast.makeText(
+                this@WorkspaceActivity,
+                "Created ${result.projectDir.name} (${result.createdFileCount} files)",
+                Toast.LENGTH_SHORT
+            ).show()
 
-        var activeGroup: TemplateGroup? = null
-
-        val adapter = TemplateAdapter { template ->
-            val projectName = etProjectName.text?.toString().orEmpty().ifBlank { template.id }
-            lifecycleScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    localWorkspaceManager.ensureWorkspaceStructure()
-                    templateRepository.scaffold(
-                        localWorkspaceManager.localWorkspaceRoot,
-                        projectName,
-                        template
-                    )
-                }
-                workspaceViewModel.refreshTree()
-                codebaseIndexer.indexWorkspace(localWorkspaceManager.localWorkspaceRoot)
-                val editorWin = openEditorFloatingWindow()
-                editorViewModel.openFile(result.entryFile)
-                windowManager.focusWindow(editorWin)
-                Toast.makeText(
-                    this@WorkspaceActivity,
-                    "Created ${result.projectDir.name} (${result.createdFileCount} files)",
-                    Toast.LENGTH_SHORT
-                ).show()
-
-                val reqId = result.requiredToolchainId
-                if (reqId != null) {
-                    val installed = toolchainDao.observeInstalled().first().any { it.toolchainId == reqId }
-                    if (!installed) {
-                        Toast.makeText(
-                            this@WorkspaceActivity,
-                            "Toolchain '$reqId' not installed yet — opening Official ARM64 Installer",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        openToolchainsFloatingWindow()
-                    }
+            val requiredToolchainId = result.requiredToolchainId
+            if (requiredToolchainId != null) {
+                val installed = toolchainDao.observeInstalled()
+                    .first()
+                    .any { it.toolchainId == requiredToolchainId }
+                if (!installed) {
+                    Toast.makeText(
+                        this@WorkspaceActivity,
+                        "Runtime '$requiredToolchainId' is not installed. Opening the installer.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    openToolchainsFloatingWindow()
                 }
             }
         }
-
-        rv.layoutManager = LinearLayoutManager(this)
-        rv.adapter = adapter
-
-        fun applyFilter() {
-            adapter.submitList(templateRepository.filter(etSearch.text?.toString().orEmpty(), activeGroup))
-        }
-
-        filterTabs.addTab(filterTabs.newTab().setText("All"), true)
-        filterTabs.addTab(filterTabs.newTab().setText("By Language"))
-        filterTabs.addTab(filterTabs.newTab().setText("By System"))
-
-        filterTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: TabLayout.Tab) {
-                activeGroup = when (tab.position) {
-                    1 -> TemplateGroup.LANGUAGE
-                    2 -> TemplateGroup.SYSTEM
-                    else -> null
-                }
-                applyFilter()
-            }
-            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
-            override fun onTabReselected(tab: TabLayout.Tab) = Unit
-        })
-
-        etSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                applyFilter()
-            }
-        })
-
-        applyFilter()
-
-        return windowManager.openOrFocusWindow(
-            id = "win_templates",
-            title = "Smart Project Templates",
-            contentView = view,
-            initialWidthDp = 360,
-            initialHeightDp = 470
-        )
     }
 
     private fun runActiveFileInFloatingTerminal() {

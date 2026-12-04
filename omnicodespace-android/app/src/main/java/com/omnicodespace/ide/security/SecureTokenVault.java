@@ -20,6 +20,10 @@ public final class SecureTokenVault {
     private static final String KEY_GITHUB_TOKEN = "github_provider_token";
     private static final String KEY_GITHUB_USERNAME = "github_username";
     private static final String KEY_WORKSPACE_MODE = "workspace_mode";
+    private static final String KEY_GOOGLE_ID_TOKEN = "google_id_token";
+    private static final String KEY_GOOGLE_EMAIL = "google_email";
+    private static final String KEY_GOOGLE_DISPLAY_NAME = "google_display_name";
+    private static final String KEY_GOOGLE_PHOTO_URL = "google_photo_url";
 
     private final SharedPreferences encryptedPrefs;
 
@@ -48,6 +52,49 @@ public final class SecureTokenVault {
             editor.putString(KEY_GITHUB_USERNAME, username);
         }
         editor.apply();
+    }
+
+    public void saveGoogleAccount(
+            @NonNull String idToken,
+            @NonNull String email,
+            @Nullable String displayName,
+            @Nullable String photoUrl
+    ) {
+        encryptedPrefs.edit()
+                .putString(KEY_GOOGLE_ID_TOKEN, idToken)
+                .putString(KEY_GOOGLE_EMAIL, email)
+                .putString(KEY_GOOGLE_DISPLAY_NAME, displayName)
+                .putString(KEY_GOOGLE_PHOTO_URL, photoUrl)
+                .apply();
+    }
+
+    @Nullable
+    public String getGoogleIdToken() {
+        return encryptedPrefs.getString(KEY_GOOGLE_ID_TOKEN, null);
+    }
+
+    @Nullable
+    public String getGoogleEmail() {
+        return encryptedPrefs.getString(KEY_GOOGLE_EMAIL, null);
+    }
+
+    @Nullable
+    public String getGoogleDisplayName() {
+        return encryptedPrefs.getString(KEY_GOOGLE_DISPLAY_NAME, null);
+    }
+
+    @Nullable
+    public String getGooglePhotoUrl() {
+        return encryptedPrefs.getString(KEY_GOOGLE_PHOTO_URL, null);
+    }
+
+    public void clearGoogleAccount() {
+        encryptedPrefs.edit()
+                .remove(KEY_GOOGLE_ID_TOKEN)
+                .remove(KEY_GOOGLE_EMAIL)
+                .remove(KEY_GOOGLE_DISPLAY_NAME)
+                .remove(KEY_GOOGLE_PHOTO_URL)
+                .apply();
     }
 
     @Nullable
