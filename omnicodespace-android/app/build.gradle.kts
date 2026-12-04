@@ -27,8 +27,8 @@ android {
         applicationId = "com.omnicodespace.ide"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0-phase2"
+        versionCode = 5
+        versionName = "5.0.0-phase5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -148,13 +148,18 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
-    // JGit, Coroutines, OkHttp, Apache Commons Compress + XZ (.tar.xz / .tar.gz / .zip)
+    // JGit, Coroutines, OkHttp, Apache Commons Compress + XZ, NanoHTTPD + WebSocket, ZXing QR
     implementation(libs.eclipse.jgit)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
+    implementation(libs.nanohttpd)
+    implementation(libs.nanohttpd.websocket)
+    implementation(libs.zxing.core)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.test.junit)
 }

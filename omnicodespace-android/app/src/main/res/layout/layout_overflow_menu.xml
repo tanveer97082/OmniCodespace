@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="304dp"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_window_focused"
+    android:maxHeight="580dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_pitch_black"
+        android:orientation="vertical"
+        android:padding="2dp">
+
+        <!-- 1. EDITOR TOOLS -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="EDITOR TOOLS"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/menuFindInFile"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Find in File"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuFindReplace"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Find &amp; Replace"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- 2. TEMPLATES & SCAFFOLDING -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="TEMPLATES &amp; SCAFFOLDING"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/menuTemplates"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="New Project from Template (Language &amp; System)"
+            android:textColor="@color/syntax_type"
+            android:textSize="11.5sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- 3. COMPUTE & AI -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="COMPUTE &amp; AI"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/menuFloatingAiWriter"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="AI Code Writer &amp; Chat ✦ (Floating Window)"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/menuAiSwarm"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="AI Agents &amp; Codebase Indexer"
+            android:textColor="@color/syntax_function"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuKaggleAutoRunner"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Kaggle GPU/TPU Worker &amp; Auto-Runner"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/menuMcpSkillsHub"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="MCP Hub &amp; Custom Skills"
+            android:textColor="@color/syntax_type"
+            android:textSize="12sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- 4. HOSTING & SECURITY -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="HOSTING &amp; SECURITY"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/menuHostServer"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Localhost &amp; LAN Host Controls"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuSecretsVault"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Encrypted Secrets Vault"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- 5. ENVIRONMENT, GIT & MODE -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp"
+            android:text="ENVIRONMENT, GIT &amp; MODE"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/menuToolchains"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Toolchains &amp; Official ARM64 Runtimes"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/menuBuildStudio"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Build &amp; Export Studio (APK / Web / Binary)"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/menuGitBranch"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Git (main) &amp; GitHub Sync"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuWorkspaceMode"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Workspace Mode (Local / Cloud)"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

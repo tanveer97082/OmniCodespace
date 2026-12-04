@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:orientation="vertical">
+
+    <!-- Search + Project Name + Category Tabs -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_surface_dark"
+        android:orientation="vertical"
+        android:padding="10dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="Smart Project Template Engine"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etTemplateProjectName"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="0.48"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="project-name"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:text="my-omni-project"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_line_number"
+                android:textSize="11sp" />
+
+            <EditText
+                android:id="@+id/etTemplateSearch"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.52"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="Search Python, Rust, Android..."
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_line_number"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/templateFilterTabs"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="8dp"
+            android:background="@color/omni_pitch_black"
+            app:tabIndicatorColor="@color/omni_pure_white"
+            app:tabIndicatorHeight="2dp"
+            app:tabMode="fixed"
+            app:tabSelectedTextColor="@color/omni_pure_white"
+            app:tabTextAppearance="@style/OmniTabTextAppearance"
+            app:tabTextColor="@color/omni_muted_text" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvTemplates"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/omni_pitch_black" />
+</LinearLayout>

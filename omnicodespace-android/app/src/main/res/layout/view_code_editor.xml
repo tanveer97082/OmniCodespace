@@ -1,66 +1,149 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/omni_pitch_black"
     android:orientation="vertical">
 
-    <!-- Multi-Tab Strip + Run / Debug Active File Button -->
+    <!-- Compact Top Inline Find / Find & Replace Bar (Opened separately from ⋮ Menu) -->
     <LinearLayout
+        android:id="@+id/llEditorFindReplaceBar"
         android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="wrap_content"
         android:background="@color/omni_surface_dark"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:padding="6dp"
+        android:visibility="gone">
 
-        <com.google.android.material.tabs.TabLayout
-            android:id="@+id/editorTabLayout"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@color/omni_surface_dark"
-            app:tabIndicatorColor="@color/omni_pure_white"
-            app:tabIndicatorHeight="2dp"
-            app:tabMode="scrollable"
-            app:tabSelectedTextColor="@color/omni_pure_white"
-            app:tabTextAppearance="@style/OmniTabTextAppearance"
-            app:tabTextColor="@color/omni_muted_text" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/btnEditorSave"
-            android:layout_width="wrap_content"
-            android:layout_height="28dp"
-            android:layout_marginStart="4dp"
-            android:background="@drawable/bg_window_unfocused"
-            android:fontFamily="monospace"
-            android:gravity="center"
-            android:paddingHorizontal="8dp"
-            android:text="Save"
-            android:textColor="@color/omni_pure_white"
-            android:textSize="11sp" />
+            <EditText
+                android:id="@+id/etFindQuery"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="Find in file..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_muted_text"
+                android:textSize="11sp" />
 
-        <TextView
-            android:id="@+id/btnRunActiveFile"
-            android:layout_width="wrap_content"
-            android:layout_height="28dp"
-            android:layout_marginHorizontal="6dp"
-            android:background="@drawable/bg_white_button"
-            android:fontFamily="monospace"
-            android:gravity="center"
-            android:paddingHorizontal="10dp"
-            android:text="Run / Debug"
-            android:textColor="@color/omni_pitch_black"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tvFindMatchCount"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:paddingHorizontal="6dp"
+                android:text="0"
+                android:textColor="@color/omni_muted_text"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnFindPrev"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="↑"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnFindNext"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="↓"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnCloseFindBar"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="×"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Replace Row (only visible when Find & Replace mode is opened) -->
+        <LinearLayout
+            android:id="@+id/llEditorReplaceRow"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etReplaceQuery"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="Replace with..."
+                android:inputType="text"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_muted_text"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnReplaceSingle"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_window_focused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Replace"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnReplaceAll"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Replace All"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="4dp"
+            android:background="@color/omni_divider_gray" />
     </LinearLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/omni_divider_gray" />
-
-    <!-- Scrollable Native Canvas + Spannable VS Code Editor -->
+    <!-- Zero-Clutter Native Canvas + Spannable VS Code Editor (Expands Full Height When Bottom Bar Auto-Hides) -->
     <ScrollView
         android:id="@+id/editorVerticalScroll"
         android:layout_width="match_parent"
@@ -95,24 +178,31 @@
         </HorizontalScrollView>
     </ScrollView>
 
-    <View
+    <!-- Auto-Hiding Pure Coding Symbol Shortcut Bar (Hidden when Terminal is off & not typing; NO Save/Copy/Find/Undo/Redo) -->
+    <LinearLayout
+        android:id="@+id/llEditorSymbolBar"
         android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/omni_divider_gray" />
-
-    <!-- Horizontal Coding Symbol Shortcut Bar { } ( ) [ ] ; : = < > / \ | & $ # -->
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="wrap_content"
         android:background="@color/omni_surface_dark"
-        android:scrollbars="none">
+        android:orientation="vertical">
 
-        <LinearLayout
-            android:id="@+id/symbolShortcutContainer"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="4dp" />
-    </HorizontalScrollView>
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/omni_divider_gray" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/symbolShortcutContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="4dp" />
+        </HorizontalScrollView>
+    </LinearLayout>
 </LinearLayout>

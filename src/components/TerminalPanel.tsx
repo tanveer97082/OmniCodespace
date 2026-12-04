@@ -12,6 +12,27 @@ interface TerminalPanelProps {
   onClose: () => void;
 }
 
+const EXPANDED_SHORTCUTS = [
+  'Ctrl+C',
+  'Ctrl+D',
+  'Ctrl+Z',
+  'Ctrl+L',
+  'Esc',
+  'Tab',
+  'Up',
+  'Down',
+  'Left',
+  'Right',
+  'Home',
+  'End',
+  '|',
+  '/',
+  '-',
+  '~',
+  '&&',
+  'Run Gradle Check',
+] as const;
+
 export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   entries,
   cwd,
@@ -25,7 +46,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
   const [history, setHistory] = useState<string[]>([
     'ls',
     'git status',
-    'kotlinc -version',
+    'gradle assembleDebug',
   ]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const outputRef = useRef<HTMLDivElement | null>(null);
@@ -61,6 +82,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
       'clear',
       'help',
       'toolchains',
+      'lsp',
       ...files.map((f) => f.path),
     ];
 
@@ -72,15 +94,33 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     inputRef.current?.focus();
   };
 
-  const handleCtrlC = () => {
-    setInput('');
-    onExecuteCommand('^C');
-    inputRef.current?.focus();
+  const insertTokenAtCursor = (token: string) => {
+    const el = inputRef.current;
+    if (!el) {
+      setInput((prev) => prev + token);
+      return;
+    }
+    const start = el.selectionStart ?? input.length;
+    const end = el.selectionEnd ?? input.length;
+    const next = input.slice(0, start) + token + input.slice(end);
+    setInput(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + token.length, start + token.length);
+    });
   };
 
-  const handleEsc = () => {
-    setInput('');
-    inputRef.current?.focus();
+  const moveCaret = (mode: 'left' | 'right' | 'home' | 'end') => {
+    const el = inputRef.current;
+    if (!el) return;
+    const pos = el.selectionStart ?? input.length;
+    let nextPos = pos;
+    if (mode === 'left') nextPos = Math.max(0, pos - 1);
+    if (mode === 'right') nextPos = Math.min(input.length, pos + 1);
+    if (mode === 'home') nextPos = 0;
+    if (mode === 'end') nextPos = input.length;
+    el.focus();
+    el.setSelectionRange(nextPos, nextPos);
   };
 
   const navigateHistory = (dir: -1 | 1) => {
@@ -104,9 +144,69 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
     inputRef.current?.focus();
   };
 
+  const handleShortcut = (key: (typeof EXPANDED_SHORTCUTS)[number]) => {
+    switch (key) {
+      case 'Ctrl+C':
+        setInput('');
+        onExecuteCommand('^C');
+        inputRef.current?.focus();
+        break;
+      case 'Ctrl+D':
+        setInput('');
+        onExecuteCommand('^D');
+        inputRef.current?.focus();
+        break;
+      case 'Ctrl+Z':
+        onExecuteCommand('^Z');
+        inputRef.current?.focus();
+        break;
+      case 'Ctrl+L':
+        onClear();
+        inputRef.current?.focus();
+        break;
+      case 'Esc':
+        setInput('');
+        inputRef.current?.focus();
+        break;
+      case 'Tab':
+        handleTabComplete();
+        break;
+      case 'Up':
+        navigateHistory(-1);
+        break;
+      case 'Down':
+        navigateHistory(1);
+        break;
+      case 'Left':
+        moveCaret('left');
+        break;
+      case 'Right':
+        moveCaret('right');
+        break;
+      case 'Home':
+        moveCaret('home');
+        break;
+      case 'End':
+        moveCaret('end');
+        break;
+      case '|':
+      case '/':
+      case '-':
+      case '~':
+        insertTokenAtCursor(key);
+        break;
+      case '&&':
+        insertTokenAtCursor(' && ');
+        break;
+      case 'Run Gradle Check':
+        submitCommand('gradle assembleDebug');
+        break;
+    }
+  };
+
   return (
     <section className="flex flex-col h-full w-full bg-[#000000] border-t border-[#2A2A2A]">
-      {/* Terminal Header */}
+      {/* 1. Terminal Header Bar */}
       <div className="flex items-center justify-between h-9 px-3 border-b border-[#2A2A2A] bg-[#121212] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-xs font-semibold text-[#FFFFFF] whitespace-nowrap">
@@ -139,39 +239,31 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Output */}
-      <div
-        ref={outputRef}
-        onClick={() => inputRef.current?.focus()}
-        className="flex-1 overflow-y-auto px-3 py-2.5 font-mono text-xs leading-5 space-y-1 cursor-text"
-      >
-        {entries.map((entry) => (
-          <div
-            key={entry.id}
-            className={`whitespace-pre-wrap break-words ${
-              entry.type === 'command'
-                ? 'text-[#FFFFFF] font-medium'
-                : entry.type === 'stderr'
-                  ? 'text-[#CE9178]'
-                  : entry.type === 'info'
-                    ? 'text-[#4EC9B0]'
-                    : 'text-[#D4D4D4]'
+      {/* 2. Expanded Horizontally Scrollable Shortcut Bar (Directly below Terminal Header) */}
+      <div className="flex items-center gap-1.5 h-9 px-3 border-b border-[#2A2A2A] bg-[#000000] overflow-x-auto shrink-0">
+        {EXPANDED_SHORTCUTS.map((label) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => handleShortcut(label)}
+            className={`h-6 px-2.5 bg-[#121212] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors ${
+              label === 'Run Gradle Check' ? 'border-[#FFFFFF] font-semibold' : ''
             }`}
           >
-            {entry.text}
-          </div>
+            {label}
+          </button>
         ))}
       </div>
 
-      {/* Prompt Input Row */}
+      {/* 3. Top-Positioned Command Input Prompt Row (At the top of the terminal output area) */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           submitCommand();
         }}
-        className="flex items-center gap-2 h-9 px-3 border-t border-[#2A2A2A] bg-[#000000] shrink-0"
+        className="flex items-center gap-2 h-9 px-3 border-b border-[#2A2A2A] bg-[#080808] shrink-0"
       >
-        <span className="font-mono text-xs text-[#4EC9B0] shrink-0 select-none">
+        <span className="font-mono text-xs text-[#4EC9B0] shrink-0 select-none font-semibold">
           omni:{cwd.split('/').pop() || 'local'}$
         </span>
         <input
@@ -191,58 +283,39 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({
               navigateHistory(1);
             } else if (e.ctrlKey && e.key.toLowerCase() === 'c') {
               e.preventDefault();
-              handleCtrlC();
+              handleShortcut('Ctrl+C');
+            } else if (e.ctrlKey && e.key.toLowerCase() === 'l') {
+              e.preventDefault();
+              handleShortcut('Ctrl+L');
             }
           }}
-          placeholder="Type help, ls, git status, gradle assembleDebug, python3 --version..."
+          placeholder="Type command here (help, ls, git status, gradle assembleDebug, lsp)..."
           className="flex-1 min-w-0 bg-transparent font-mono text-xs text-[#FFFFFF] placeholder:text-[#555555] outline-none"
         />
       </form>
 
-      {/* Virtual Hardware Keys Bar (Ctrl, Esc, Tab, Arrows) */}
-      <div className="flex items-center gap-1.5 h-9 px-3 border-t border-[#2A2A2A] bg-[#121212] overflow-x-auto shrink-0">
-        <button
-          type="button"
-          onClick={handleCtrlC}
-          className="h-6 px-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap transition-colors"
-        >
-          Ctrl+C
-        </button>
-        <button
-          type="button"
-          onClick={handleEsc}
-          className="h-6 px-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap transition-colors"
-        >
-          Esc
-        </button>
-        <button
-          type="button"
-          onClick={handleTabComplete}
-          className="h-6 px-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap transition-colors"
-        >
-          Tab
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateHistory(-1)}
-          className="h-6 px-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap transition-colors"
-        >
-          Up
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateHistory(1)}
-          className="h-6 px-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap transition-colors"
-        >
-          Down
-        </button>
-        <button
-          type="button"
-          onClick={() => submitCommand('gradle assembleDebug')}
-          className="h-6 px-2.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-[11px] whitespace-nowrap transition-colors ml-auto"
-        >
-          Run Gradle Check
-        </button>
+      {/* 4. Scrollable Terminal Output Stream Below the Top Input Row */}
+      <div
+        ref={outputRef}
+        onClick={() => inputRef.current?.focus()}
+        className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-5 space-y-1 cursor-text bg-[#000000]"
+      >
+        {entries.map((entry) => (
+          <div
+            key={entry.id}
+            className={`whitespace-pre-wrap break-words ${
+              entry.type === 'command'
+                ? 'text-[#FFFFFF] font-medium'
+                : entry.type === 'stderr'
+                  ? 'text-[#CE9178]'
+                  : entry.type === 'info'
+                    ? 'text-[#4EC9B0]'
+                    : 'text-[#D4D4D4]'
+            }`}
+          >
+            {entry.text}
+          </div>
+        ))}
       </div>
     </section>
   );

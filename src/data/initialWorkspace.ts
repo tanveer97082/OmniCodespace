@@ -1,7 +1,7 @@
 import { GitCommit, GitFileStatus, ToolchainItem, WorkspaceFile } from '../types/ide';
 import { detectLanguage } from '../utils/syntaxHighlight';
 
-// Dynamically load all real standalone Phase 2 Android XML, Kotlin, Java, and Gradle files from /omnicodespace-android/
+// Dynamically load all real standalone Phase 4 Android XML, Kotlin, Java, Python, HTML, and Gradle files from /omnicodespace-android/
 const rawAndroidModules = import.meta.glob('/omnicodespace-android/**/*', {
   query: '?raw',
   import: 'default',
@@ -12,21 +12,17 @@ const INITIAL_GIT_STATUS: Record<string, GitFileStatus> = {
   'app/build.gradle.kts': 'M',
   'gradle/libs.versions.toml': 'M',
   'app/src/main/AndroidManifest.xml': 'M',
-  'app/src/main/java/com/omnicodespace/ide/MainActivity.kt': 'M',
-  'app/src/main/java/com/omnicodespace/ide/ui/WorkspaceActivity.kt': 'A',
-  'app/src/main/java/com/omnicodespace/ide/ui/window/FloatingWindowManager.kt': 'A',
-  'app/src/main/java/com/omnicodespace/ide/ui/editor/CodeEditorView.kt': 'M',
-  'app/src/main/java/com/omnicodespace/ide/ui/terminal/NativeTerminalView.kt': 'A',
-  'app/src/main/java/com/omnicodespace/ide/terminal/TerminalSessionManager.java': 'A',
-  'app/src/main/java/com/omnicodespace/ide/terminal/AnsiColorParser.java': 'A',
-  'app/src/main/java/com/omnicodespace/ide/terminal/TerminalForegroundService.kt': 'A',
-  'app/src/main/java/com/omnicodespace/ide/data/toolchains/OfficialToolchainInstaller.kt': 'A',
-  'app/src/main/java/com/omnicodespace/ide/data/toolchains/ActiveFileRunner.kt': 'A',
-  'app/src/main/java/com/omnicodespace/ide/util/ArchiveExtractor.java': 'A',
-  'app/src/main/res/layout/activity_workspace.xml': 'A',
-  'app/src/main/res/layout/layout_floating_window.xml': 'A',
-  'app/src/main/res/layout/view_code_editor.xml': 'A',
-  'app/src/main/res/layout/view_terminal.xml': 'A',
+  'app/src/main/java/com/omnicodespace/ide/data/mcp/McpHostManager.kt': 'A',
+  'app/src/main/java/com/omnicodespace/ide/data/mcp/NativeMcpProviders.kt': 'A',
+  'app/src/main/java/com/omnicodespace/ide/data/autonomous/AutonomousGoalEngine.kt': 'A',
+  'app/src/main/java/com/omnicodespace/ide/data/autonomous/AutomationWorker.kt': 'A',
+  'app/src/main/java/com/omnicodespace/ide/data/build/UniversalBuilderManager.kt': 'A',
+  'app/src/main/java/com/omnicodespace/ide/data/agents/AgentSwarmOrchestrator.kt': 'M',
+  'app/src/main/java/com/omnicodespace/ide/ui/WorkspaceActivity.kt': 'M',
+  'app/src/main/res/layout/layout_mcp_skills_hub.xml': 'A',
+  'app/src/main/res/layout/layout_autonomous_runner.xml': 'A',
+  'app/src/main/res/layout/layout_build_studio.xml': 'A',
+  'app/src/main/res/layout/layout_overflow_menu.xml': 'M',
 };
 
 export const INITIAL_WORKSPACE_FILES: WorkspaceFile[] = Object.entries(rawAndroidModules)
@@ -44,13 +40,14 @@ export const INITIAL_WORKSPACE_FILES: WorkspaceFile[] = Object.entries(rawAndroi
   .sort((a, b) => a.path.localeCompare(b.path));
 
 export const INITIAL_OPEN_TABS: string[] = [
-  'app/src/main/java/com/omnicodespace/ide/ui/WorkspaceActivity.kt',
-  'app/src/main/java/com/omnicodespace/ide/ui/window/FloatingWindowManager.kt',
-  'app/src/main/java/com/omnicodespace/ide/ui/editor/CodeEditorView.kt',
-  'app/src/main/java/com/omnicodespace/ide/terminal/TerminalSessionManager.java',
-  'app/src/main/java/com/omnicodespace/ide/data/toolchains/OfficialToolchainInstaller.kt',
-  'app/src/main/res/layout/activity_workspace.xml',
-  'app/src/main/res/layout/layout_floating_window.xml',
+  'app/src/main/java/com/omnicodespace/ide/data/mcp/McpHostManager.kt',
+  'app/src/main/java/com/omnicodespace/ide/data/mcp/NativeMcpProviders.kt',
+  'app/src/main/java/com/omnicodespace/ide/data/autonomous/AutonomousGoalEngine.kt',
+  'app/src/main/java/com/omnicodespace/ide/data/autonomous/AutomationWorker.kt',
+  'app/src/main/java/com/omnicodespace/ide/data/build/UniversalBuilderManager.kt',
+  'app/src/main/res/layout/layout_mcp_skills_hub.xml',
+  'app/src/main/res/layout/layout_autonomous_runner.xml',
+  'app/src/main/res/layout/layout_build_studio.xml',
 ].filter((path) => INITIAL_WORKSPACE_FILES.some((f) => f.path === path));
 
 export const INITIAL_TOOLCHAINS: ToolchainItem[] = [
@@ -149,10 +146,31 @@ export const INITIAL_TOOLCHAINS: ToolchainItem[] = [
 
 export const INITIAL_GIT_COMMITS: GitCommit[] = [
   {
+    hash: 'e52b9d4',
+    message: 'feat(phase5): add embedded MCP Hub (Native/Stdio/SSE), Autonomous Goal Engine, WorkManager Automation & Universal Build/Export Studio',
+    author: 'OmniCodespace Local',
+    timestamp: 'just now',
+    branch: 'main',
+  },
+  {
+    hash: 'a91e7c3',
+    message: 'feat(phase4): add ultra-minimal top bar, reordered terminal stack, whole-repo AST indexer, LSP diagnostics, multi-agent swarm & shadow workspace',
+    author: 'OmniCodespace Local',
+    timestamp: '5m ago',
+    branch: 'main',
+  },
+  {
+    hash: 'f82c4e9',
+    message: 'feat(phase3): add Kaggle GPU/TPU AI bridge, AES256-GCM Secrets Vault, NanoHTTPD/WebSocket LAN Web IDE Host & Smart Template Engine',
+    author: 'OmniCodespace Local',
+    timestamp: '6m ago',
+    branch: 'main',
+  },
+  {
     hash: 'd4f92a1',
     message: 'feat(phase2): migrate to pure Android XML Views, FloatingWindowManager, Java PTY & official ARM64 installer',
     author: 'OmniCodespace Local',
-    timestamp: 'just now',
+    timestamp: '12m ago',
     branch: 'main',
   },
   {

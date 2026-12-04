@@ -24,14 +24,18 @@ coroutines = "1.9.0"
 okhttp = "4.12.0"
 commonsCompress = "1.27.1"
 tukaaniXz = "1.10"
+nanohttpd = "2.3.1"
+zxing = "3.5.3"
 desugarJdkLibs = "2.1.2"
+workRuntime = "2.9.1"
+orgJson = "20240303"
 junit = "4.13.2"
 androidxJunit = "1.2.1"
 
 [libraries]
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
-# Native Android Views & Material Components (ZERO Jetpack Compose)
+# Native Android XML Views & Material Components (ZERO Jetpack Compose)
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 androidx-activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "activityKtx" }
@@ -43,7 +47,7 @@ androidx-drawerlayout = { module = "androidx.drawerlayout:drawerlayout", version
 androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version.ref = "constraintlayout" }
 google-material = { module = "com.google.android.material:material", version.ref = "material" }
 
-# Native Google Sign-In via AndroidX Credential Manager (NO Browser Redirect)
+# Native Google Sign-In via AndroidX Credential Manager
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
 androidx-credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 google-identity-googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
@@ -55,7 +59,7 @@ supabase-postgrest-kt = { module = "io.github.jan-tennert.supabase:postgrest-kt"
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 
-# EncryptedSharedPreferences
+# Hardware-Backed AES256-GCM EncryptedSharedPreferences
 androidx-security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
 
 # Room Local Database
@@ -67,12 +71,17 @@ androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref =
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
 hilt-compiler = { module = "com.google.dagger:hilt-android-compiler", version.ref = "hilt" }
 
-# JGit, OkHttp, Coroutines, Apache Commons Compress + XZ (.tar.xz / .tar.gz / .zip)
+# JGit, Coroutines, OkHttp, Commons Compress + XZ, NanoHTTPD + WebSocket, ZXing QR
 eclipse-jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version.ref = "jgit" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 tukaani-xz = { module = "org.tukaani:xz", version.ref = "tukaaniXz" }
+nanohttpd = { module = "org.nanohttpd:nanohttpd", version.ref = "nanohttpd" }
+nanohttpd-websocket = { module = "org.nanohttpd:nanohttpd-websocket", version.ref = "nanohttpd" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntime" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidxJunit" }

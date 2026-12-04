@@ -12,7 +12,7 @@
         android:background="@color/omni_pitch_black"
         android:orientation="vertical">
 
-        <!-- Minimal High-Contrast Top Workspace Toolbar -->
+        <!-- Top Header Bar: [≡] | Compact Open Files | [💾 Save] | [>_ Term] | [↶ Undo] [↷ Redo] | [⋮] -->
         <LinearLayout
             android:id="@+id/topWorkspaceBar"
             android:layout_width="match_parent"
@@ -20,107 +20,107 @@
             android:background="@color/omni_pitch_black"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="8dp">
+            android:paddingHorizontal="4dp">
 
+            <!-- 1) Far Left: Sidebar File Explorer Toggle (≡) -->
             <TextView
                 android:id="@+id/btnToggleDrawer"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_surface_bordered"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Toggle Explorer Drawer"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:paddingHorizontal="10dp"
-                android:text="Files"
+                android:text="≡"
                 android:textColor="@color/omni_pure_white"
-                android:textSize="11sp" />
+                android:textSize="21sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:fontFamily="monospace"
-                android:text="@string/app_name"
-                android:textColor="@color/omni_pure_white"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
+            <!-- 2) Compact Open Files Strip (shortened width leaving space for right action icons) -->
             <HorizontalScrollView
+                android:id="@+id/hsvTopOpenFiles"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_marginHorizontal="8dp"
+                android:layout_marginHorizontal="4dp"
                 android:layout_weight="1"
+                android:fillViewport="false"
                 android:scrollbars="none">
 
                 <LinearLayout
+                    android:id="@+id/llTopOpenFileChips"
                     android:layout_width="wrap_content"
                     android:layout_height="match_parent"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/btnOpenEditorWindow"
-                        android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_surface_bordered"
-                        android:fontFamily="monospace"
-                        android:gravity="center"
-                        android:paddingHorizontal="9dp"
-                        android:text="+Editor"
-                        android:textColor="@color/omni_pure_white"
-                        android:textSize="11sp" />
-
-                    <TextView
-                        android:id="@+id/btnOpenTerminalWindow"
-                        android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_surface_bordered"
-                        android:fontFamily="monospace"
-                        android:gravity="center"
-                        android:paddingHorizontal="9dp"
-                        android:text="+Terminal"
-                        android:textColor="@color/omni_pure_white"
-                        android:textSize="11sp" />
-
-                    <TextView
-                        android:id="@+id/btnOpenToolchainWindow"
-                        android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/bg_surface_bordered"
-                        android:fontFamily="monospace"
-                        android:gravity="center"
-                        android:paddingHorizontal="9dp"
-                        android:text="Toolchains"
-                        android:textColor="@color/omni_pure_white"
-                        android:textSize="11sp" />
-
-                    <TextView
-                        android:id="@+id/btnOpenOutputWindow"
-                        android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:background="@drawable/bg_surface_bordered"
-                        android:fontFamily="monospace"
-                        android:gravity="center"
-                        android:paddingHorizontal="9dp"
-                        android:text="Output"
-                        android:textColor="@color/omni_pure_white"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                    android:orientation="horizontal" />
             </HorizontalScrollView>
 
+            <!-- 3) Save File Button (highlights crisp white when active file has unsaved changes) -->
             <TextView
-                android:id="@+id/btnSyncCloud"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:background="@drawable/bg_white_button"
+                android:id="@+id/btnTopSaveFile"
+                android:layout_width="30dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:contentDescription="Save Active File"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:paddingHorizontal="10dp"
-                android:text="Sync"
+                android:text="💾"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="12sp" />
+
+            <!-- 4) Terminal Show/Hide Toggle [>_] -->
+            <TextView
+                android:id="@+id/btnTopToggleTerminal"
+                android:layout_width="30dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_white_button"
+                android:contentDescription="Toggle Terminal Panel"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="&gt;_"
                 android:textColor="@color/omni_pitch_black"
                 android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <!-- 5) Undo (↶) & Redo (↷) between Terminal and ⋮ -->
+            <TextView
+                android:id="@+id/btnTopUndo"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:contentDescription="Undo"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="↶"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btnTopRedo"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="2dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:contentDescription="Redo"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="↷"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="14sp" />
+
+            <!-- 6) Far Right: Single Unified Control Menu (⋮) -->
+            <TextView
+                android:id="@+id/btnOverflowMenu"
+                android:layout_width="32dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Unified Control Menu"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="⋮"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="21sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -129,26 +129,53 @@
             android:layout_height="1dp"
             android:background="@color/omni_divider_gray" />
 
-        <!-- Floating Multi-Window Canvas Root FrameLayout -->
+        <!-- Floating Multi-Window Canvas + Edge-Snapping Draggable AI Worker Mini-Pill -->
         <FrameLayout
-            android:id="@+id/floatingWindowContainer"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="@color/omni_pitch_black" />
+            android:background="@color/omni_pitch_black">
+
+            <FrameLayout
+                android:id="@+id/floatingWindowContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/omni_pitch_black" />
+
+            <!-- Draggable Edge-Snapping Floating AI Pill [AI Worker ✦] -->
+            <TextView
+                android:id="@+id/btnFloatingAiBubble"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="10dp"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/bg_window_focused"
+                android:elevation="24dp"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="AI Worker ✦"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </FrameLayout>
 
         <View
+            android:id="@+id/taskDockDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="@color/omni_divider_gray" />
+            android:background="@color/omni_divider_gray"
+            android:visibility="gone" />
 
-        <!-- Bottom Minimized Window Task-Dock Bar -->
+        <!-- Bottom Minimized Window Task-Dock Bar (auto-hidden when empty) -->
         <HorizontalScrollView
             android:id="@+id/taskDockScroll"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:background="@color/omni_surface_dark"
-            android:scrollbars="none">
+            android:scrollbars="none"
+            android:visibility="gone">
 
             <LinearLayout
                 android:id="@+id/taskDockContainer"

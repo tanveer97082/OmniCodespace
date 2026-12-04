@@ -63,6 +63,7 @@ public final class TerminalSessionManager {
     private final File tmpDir;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Map<String, TerminalSession> sessions = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, String> injectedSecrets = Collections.synchronizedMap(new LinkedHashMap<>());
 
     public TerminalSessionManager(@NonNull Context context, @NonNull File workspaceDir) {
         this.workspaceDir = workspaceDir;
@@ -75,6 +76,22 @@ public final class TerminalSessionManager {
         if (!usrBinDir.exists()) usrBinDir.mkdirs();
         if (!usrLibDir.exists()) usrLibDir.mkdirs();
         if (!tmpDir.exists()) tmpDir.mkdirs();
+    }
+
+    public void setInjectedEnvironment(@NonNull Map<String, String> secrets) {
+        injectedSecrets.clear();
+        injectedSecrets.putAll(secrets);
+        if (!secrets.isEmpty()) {
+            StringBuilder exportCmd = new StringBuilder();
+            for (Map.Entry<String, String> entry : secrets.entrySet()) {
+                if (exportCmd.length() > 0) exportCmd.append(" && ");
+                String safeVal = entry.getValue().replace("'", "'\"'\"'");
+                exportCmd.append("export ").append(entry.getKey()).append("='").append(safeVal).append("'");
+            }
+            for (String id : new ArrayList<>(sessions.keySet())) {
+                sendCommand(id, exportCmd.toString());
+            }
+        }
     }
 
     /**
@@ -148,6 +165,9 @@ public final class TerminalSessionManager {
         env.put("COLORTERM", "truecolor");
         env.put("LANG", "C.UTF-8");
         env.put("OMNI_USR", usrRootDir.getAbsolutePath());
+        synchronized (injectedSecrets) {
+            env.putAll(injectedSecrets);
+        }
 
         Process proc = pb.start();
         TerminalSession session = new TerminalSession(sessionId, title, proc);

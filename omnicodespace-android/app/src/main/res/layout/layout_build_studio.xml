@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_pitch_black"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <!-- Auto-Detected Project Banner -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/omni_surface_dark"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="UNIVERSAL MULTI-TARGET BUILD &amp; EXPORT STUDIO"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDetectedProjectProfile"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:text="Detected Stack: Scanning workspace..."
+                android:textColor="@color/syntax_type"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="10dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- 1. Android APK / AAB Pipeline -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="1. ANDROID APK / AAB PIPELINE"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnBuildApkDebug"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="@color/omni_pure_white"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="assembleDebug APK"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnBuildApkRelease"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_focused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="Signed Release APK/AAB"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/etKeystorePath"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="Optional Keystore path (/sdcard/release.jks)"
+            android:inputType="text"
+            android:paddingHorizontal="8dp"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_muted_text"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etKeystoreAlias"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="Key Alias"
+                android:inputType="text"
+                android:paddingHorizontal="8dp"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_muted_text"
+                android:textSize="10sp" />
+
+            <EditText
+                android:id="@+id/etKeystorePassword"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="Keystore Password"
+                android:inputType="textPassword"
+                android:paddingHorizontal="8dp"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_muted_text"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/cbBuildAabBundle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:buttonTint="@color/omni_pure_white"
+            android:fontFamily="monospace"
+            android:text="Build Play Store .aab bundle (bundleRelease)"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="10sp" />
+
+        <!-- 2, 3, 4: Web, ARM64 Native, Python -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:fontFamily="monospace"
+            android:text="2–4. WEB · LINUX ARM64 · PYTHON PIPELINES"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnBuildWebBundle"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_focused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Build Web Bundle &amp; Preview on Localhost:8080"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnBuildArm64Binary"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_focused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Compile Linux ARM64 Binary (Clang++ / Rust / Go)"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnBuildPythonWheel"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_focused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Package Python Standalone (.pyz) / Wheel (.whl)"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="12dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- Auto-Documentation Generator & Share Artifact -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnGenerateAutoDocs"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:background="@color/omni_pure_white"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="Generate README.md + Mermaid"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnShareBuildArtifact"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_window_focused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Share Artifact"
+                android:textColor="@color/syntax_type"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Build Pipeline Output Log -->
+        <TextView
+            android:id="@+id/tvBuildStudioLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:minHeight="110dp"
+            android:padding="8dp"
+            android:text="Build Studio ready. Select a target pipeline or generate Auto-Docs."
+            android:textColor="@color/omni_pure_white"
+            android:textSize="10sp" />
+
+    </LinearLayout>
+</ScrollView>

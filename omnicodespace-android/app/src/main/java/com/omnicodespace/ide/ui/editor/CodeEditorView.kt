@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.Spanned
@@ -13,10 +14,16 @@ import android.text.style.ForegroundColorSpan
 import android.util.AttributeSet
 import androidx.appcompat.widget.AppCompatEditText
 
+data class EditorDiagnosticMarker(
+    val oneBasedLine: Int,
+    val isError: Boolean,
+    val message: String
+)
+
 /**
  * Custom Native Android CodeEditorView (AppCompatEditText subclass — ZERO Compose / ZERO WebView).
  * Draws line number gutter, 1dp divider, active line highlight, live runtime error line highlight,
- * bracket matching, and VS Code Dark+ syntax highlighting using ForegroundColorSpan.
+ * Phase 4 LSP red/white wavy error underlines, bracket matching, and VS Code Dark+ syntax highlighting.
  */
 class CodeEditorView @JvmOverloads constructor(
     context: Context,
@@ -53,9 +60,21 @@ class CodeEditorView @JvmOverloads constructor(
         color = Color.parseColor("#3A1616")
         style = Paint.Style.FILL
     }
+    private val errorUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F48771")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.4f * density
+    }
+    private val warningUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FFFFFF")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+    private val squigglePath = Path()
 
     private var isApplyingSpans = false
     private var errorLineNumber: Int = -1
+    private var diagnostics: List<EditorDiagnosticMarker> = emptyList()
     var onTextModified: ((String) -> Unit)? = null
 
     private val highlightRunnable = Runnable { applySyntaxHighlighting() }
@@ -87,6 +106,11 @@ class CodeEditorView @JvmOverloads constructor(
         isApplyingSpans = false
         errorLineNumber = -1
         applySyntaxHighlighting()
+    }
+
+    fun setLspDiagnostics(markers: List<EditorDiagnosticMarker>) {
+        diagnostics = markers
+        invalidate()
     }
 
     fun insertSymbolAtCursor(symbol: String) {
@@ -132,6 +156,34 @@ class CodeEditorView @JvmOverloads constructor(
         }
 
         super.onDraw(canvas)
+
+        // Draw Phase 4 LSP Red/White Squiggle Underlines
+        if (textLayout != null && diagnostics.isNotEmpty()) {
+            val startX = gutterWidthPx + (12f * density)
+            val waveStep = 4f * density
+            val waveAmp = 1.6f * density
+            diagnostics.forEach { marker ->
+                val idx = marker.oneBasedLine - 1
+                if (idx in 0 until textLayout.lineCount) {
+                    val y = (textLayout.getLineBottom(idx) + totalPaddingTop - (2f * density))
+                    val lineEnd = (startX + textLayout.getLineWidth(idx)).coerceAtLeast(startX + 48f * density)
+                    squigglePath.reset()
+                    squigglePath.moveTo(startX, y)
+                    var x = startX
+                    var up = true
+                    while (x < lineEnd) {
+                        val nextX = (x + waveStep).coerceAtMost(lineEnd)
+                        squigglePath.lineTo(nextX, if (up) y - waveAmp else y + waveAmp)
+                        up = !up
+                        x = nextX
+                    }
+                    canvas.drawPath(
+                        squigglePath,
+                        if (marker.isError) errorUnderlinePaint else warningUnderlinePaint
+                    )
+                }
+            }
+        }
 
         // Draw Pitch-Black Gutter + 1dp Divider + Line Numbers
         canvas.drawRect(0f, 0f, gutterWidthPx.toFloat(), height.toFloat(), gutterBgPaint)

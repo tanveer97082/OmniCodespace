@@ -31,7 +31,7 @@ export function detectLanguage(filePath: string): WorkspaceFile['language'] {
   if (lower.endsWith('.gradle.kts')) return 'gradle';
   if (lower.endsWith('.kt') || lower.endsWith('.kts')) return 'kotlin';
   if (lower.endsWith('.java')) return 'java';
-  if (lower.endsWith('.xml')) return 'xml';
+  if (lower.endsWith('.xml') || lower.endsWith('.html') || lower.endsWith('.htm')) return 'xml';
   if (lower.endsWith('.sql')) return 'sql';
   if (lower.endsWith('.pro')) return 'proguard';
   if (lower.endsWith('.properties') || lower.endsWith('.toml')) return 'properties';

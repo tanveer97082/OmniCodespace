@@ -2,9 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Network & Upstream ARM64 Toolchain Downloads -->
+    <!-- Network, Kaggle REST API, Localhost/LAN Web IDE Server & Upstream ARM64 Downloads -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- Local Workspace Storage & ZIP Import/Export -->
     <uses-permission
@@ -17,10 +18,11 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
-    <!-- Persistent Background Terminal Sessions & Toolchain Downloads -->
+    <!-- Persistent Background Terminal Sessions, WorkManager Automation & LAN Web IDE Host -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:name=".OmniCodespaceApp"
@@ -33,6 +35,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.OmniCodespace"
+        android:usesCleartextTraffic="true"
         tools:targetApi="35">
 
         <!-- Launcher & Auth Router Activity -->
@@ -60,7 +63,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Phase 2 Multi-Window Native XML Workspace Activity -->
+        <!-- Phase 2 & 3 Multi-Window Native XML Workspace Activity -->
         <activity
             android:name=".ui.WorkspaceActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
@@ -80,6 +83,18 @@
             android:name=".terminal.TerminalForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Phase 3 Embedded Localhost & LAN Web IDE HTTP + WebSocket Foreground Service -->
+        <service
+            android:name=".server.WebIdeHostService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Phase 5 WorkManager Foreground Service Type Declaration for Android 14/15 (API 34/35) -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <!-- FileProvider for Safe ZIP Export & Sharing -->
         <provider

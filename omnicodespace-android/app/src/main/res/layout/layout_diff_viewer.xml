@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:orientation="vertical">
+
+    <!-- Diff Viewer Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_surface_dark"
+        android:orientation="vertical"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/tvDiffTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="Shadow Workspace Atomic Diff Review"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvDiffSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="monospace"
+            android:text="Staged in .omni_shadow/stage/ · 0 LSP errors"
+            android:textColor="@color/syntax_type"
+            android:textSize="11sp" />
+
+        <!-- File Selector Strip -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/llDiffFileChips"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Unified / Side-by-Side Diff Content -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/omni_pitch_black"
+        android:padding="10dp">
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <TextView
+                android:id="@+id/tvUnifiedDiffBody"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:lineSpacingMultiplier="1.25"
+                android:text="No shadow diff staged."
+                android:textColor="@color/syntax_default"
+                android:textIsSelectable="true"
+                android:textSize="11sp" />
+        </HorizontalScrollView>
+    </ScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Atomic Action Bar: Accept All | Accept File | Rollback Checkpoint -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:background="@color/omni_surface_dark"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <TextView
+            android:id="@+id/btnDiffAcceptAll"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_white_button"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Accept All"
+            android:textColor="@color/omni_pitch_black"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnDiffAcceptFile"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_window_focused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Accept File"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnDiffRollback"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1.15"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Rollback Checkpoint"
+            android:textColor="@color/syntax_string"
+            android:textSize="10sp" />
+    </LinearLayout>
+</LinearLayout>

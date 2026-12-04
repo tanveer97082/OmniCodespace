@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:orientation="vertical">
+
+    <!-- Compact Header: Kaggle Model Status + Minimize (—), Expand/Half-Screen, Close (×) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:background="@color/omni_surface_dark"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp">
+
+        <TextView
+            android:id="@+id/tvAiWorkerModelStatus"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:singleLine="true"
+            android:text="Qwen2.5-Coder-32B • Ready"
+            android:textColor="@color/syntax_type"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAiWorkerMinimizeBubble"
+            android:layout_width="26dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:contentDescription="Minimize to Pill"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="—"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnAiWorkerHalfScreen"
+            android:layout_width="26dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:contentDescription="Expand Half-Screen"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="⤢"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnAiWorkerClose"
+            android:layout_width="26dp"
+            android:layout_height="24dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:contentDescription="Close AI Worker"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="×"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Quick Mode Chips: Chat | Write Code | Fix Error | Auto-Run -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:background="@color/omni_pitch_black"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <TextView
+                android:id="@+id/pillModeChat"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="9dp"
+                android:text="Chat"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/pillModeWriteCode"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="9dp"
+                android:text="Write Code"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/pillModeFixError"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="9dp"
+                android:text="Fix Error"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/pillModeAutoRun"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="9dp"
+                android:text="Auto-Run"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Clean Conversational Chat Stream with Syntax-Highlighted Code Blocks -->
+    <ScrollView
+        android:id="@+id/svAiChatStream"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/omni_pitch_black"
+        android:padding="8dp">
+
+        <LinearLayout
+            android:id="@+id/llAiChatStream"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Sticky Bottom Chat Input Box + Context Toggle (@CurrentFile / @WholeRepo) + Send -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_surface_dark"
+        android:orientation="vertical"
+        android:padding="6dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="24dp"
+            android:layout_marginBottom="5dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/pillScopeCurrentFile"
+                android:layout_width="wrap_content"
+                android:layout_height="22dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:text="\@CurrentFile"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/pillScopeWholeRepo"
+                android:layout_width="wrap_content"
+                android:layout_height="22dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:text="\@WholeRepo"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="9.5sp" />
+
+            <TextView
+                android:id="@+id/tvAiScopeInfo"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:gravity="end"
+                android:singleLine="true"
+                android:text="Active File"
+                android:textColor="@color/omni_muted_text"
+                android:textSize="9.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etAiWorkerPrompt"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:hint="Ask Qwen2.5-Coder-32B..."
+                android:imeOptions="actionSend"
+                android:inputType="text"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:textColor="@color/omni_pure_white"
+                android:textColorHint="@color/omni_muted_text"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnAiWorkerSend"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="12dp"
+                android:text="Send"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -1,16 +1,24 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  Copy,
-  Redo2,
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
   Replace,
-  Save,
   Search,
-  Undo2,
   X,
 } from 'lucide-react';
 import { WorkspaceFile } from '../types/ide';
 import { findMatchingBracket, tokenizeLine } from '../utils/syntaxHighlight';
+
+export interface LspDiagnostic {
+  filePath: string;
+  line: number; // 1-based
+  severity: 'error' | 'warning';
+  message: string;
+  source: string;
+}
+
+export type EditorFindMode = 'none' | 'find' | 'replace';
 
 const QUICK_SYMBOLS = [
   '{',
@@ -33,52 +41,74 @@ const QUICK_SYMBOLS = [
 ];
 
 interface CodeEditorProps {
-  openTabs: WorkspaceFile[];
   activeFile: WorkspaceFile | null;
-  canUndo: boolean;
-  canRedo: boolean;
-  onSelectTab: (path: string) => void;
-  onCloseTab: (path: string) => void;
+  diagnostics?: LspDiagnostic[];
+  showTerminal: boolean;
+  findMode: EditorFindMode;
+  onFindModeChange: (mode: EditorFindMode) => void;
   onChangeContent: (path: string, nextContent: string) => void;
   onSaveFile: (path: string) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onOpenSwarmForDiagnostics?: () => void;
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
-  openTabs,
   activeFile,
-  canUndo,
-  canRedo,
-  onSelectTab,
-  onCloseTab,
+  diagnostics = [],
+  showTerminal,
+  findMode,
+  onFindModeChange,
   onChangeContent,
   onSaveFile,
   onUndo,
   onRedo,
+  onOpenSwarmForDiagnostics,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLDivElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cursorOffset, setCursorOffset] = useState(0);
-  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [isEditorFocused, setIsEditorFocused] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+
+  useEffect(() => {
+    if (findMode !== 'none') {
+      requestAnimationFrame(() => findInputRef.current?.focus());
+    }
+  }, [findMode]);
 
   const lines = useMemo(
     () => (activeFile ? activeFile.content.split('\n') : []),
     [activeFile]
   );
 
-  const { activeLineIndex, activeCol } = useMemo(() => {
-    if (!activeFile) return { activeLineIndex: 0, activeCol: 1 };
+  const fileDiagnostics = useMemo(
+    () =>
+      activeFile
+        ? diagnostics.filter((d) => d.filePath === activeFile.path)
+        : [],
+    [activeFile, diagnostics]
+  );
+
+  const diagnosticByLine = useMemo(() => {
+    const map = new Map<number, LspDiagnostic>();
+    for (const d of fileDiagnostics) {
+      map.set(d.line - 1, d);
+    }
+    return map;
+  }, [fileDiagnostics]);
+
+  const { activeLineIndex } = useMemo(() => {
+    if (!activeFile) return { activeLineIndex: 0 };
     const before = activeFile.content.slice(0, cursorOffset);
     const split = before.split('\n');
     return {
       activeLineIndex: split.length - 1,
-      activeCol: split[split.length - 1].length + 1,
     };
   }, [activeFile, cursorOffset]);
 
@@ -87,11 +117,27 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return findMatchingBracket(activeFile.content, cursorOffset);
   }, [activeFile, cursorOffset]);
 
-  const matchCount = useMemo(() => {
-    if (!activeFile || !findQuery) return 0;
-    const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return (activeFile.content.match(new RegExp(escaped, 'g')) || []).length;
+  const matchOffsets = useMemo(() => {
+    if (!activeFile || !findQuery) return [] as number[];
+    const offsets: number[] = [];
+    let pos = activeFile.content.indexOf(findQuery, 0);
+    while (pos !== -1) {
+      offsets.push(pos);
+      pos = activeFile.content.indexOf(findQuery, pos + Math.max(1, findQuery.length));
+    }
+    return offsets;
   }, [activeFile, findQuery]);
+
+  const jumpToMatch = (idx: number) => {
+    if (!activeFile || matchOffsets.length === 0 || !textareaRef.current) return;
+    const normalized = ((idx % matchOffsets.length) + matchOffsets.length) % matchOffsets.length;
+    setActiveMatchIndex(normalized);
+    const offset = matchOffsets[normalized];
+    const ta = textareaRef.current;
+    ta.focus();
+    ta.setSelectionRange(offset, offset + findQuery.length);
+    setCursorOffset(offset);
+  };
 
   const syncScroll = () => {
     const ta = textareaRef.current;
@@ -120,7 +166,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
-      setShowFindReplace((v) => !v);
+      onFindModeChange(findMode === 'find' ? 'none' : 'find');
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'h') {
+      e.preventDefault();
+      onFindModeChange(findMode === 'replace' ? 'none' : 'replace');
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -130,7 +181,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Tab inserts 4 spaces
     if (e.key === 'Tab') {
       e.preventDefault();
       const start = ta.selectionStart;
@@ -145,7 +195,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       return;
     }
 
-    // Auto-indentation on Enter
     if (e.key === 'Enter') {
       e.preventDefault();
       const start = ta.selectionStart;
@@ -185,24 +234,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     });
   };
 
+  const handleReplaceSingle = () => {
+    if (!activeFile || !findQuery || matchOffsets.length === 0) return;
+    const idx = activeMatchIndex < matchOffsets.length ? activeMatchIndex : 0;
+    const start = matchOffsets[idx];
+    const updated =
+      activeFile.content.slice(0, start) +
+      replaceQuery +
+      activeFile.content.slice(start + findQuery.length);
+    onChangeContent(activeFile.path, updated);
+  };
+
   const handleReplaceAll = () => {
     if (!activeFile || !findQuery) return;
     const updated = activeFile.content.split(findQuery).join(replaceQuery);
     onChangeContent(activeFile.path, updated);
   };
 
-  const handleCopyFile = async () => {
-    if (!activeFile) return;
-    try {
-      await navigator.clipboard.writeText(activeFile.content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard fallback ignored if blocked
-    }
-  };
-
-  // Precompute character offsets per line for bracket highlighting
   const lineStartOffsets = useMemo(() => {
     const offsets: number[] = [];
     let running = 0;
@@ -213,176 +261,117 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     return offsets;
   }, [lines]);
 
+  const activeLineDiag = diagnosticByLine.get(activeLineIndex);
+
+  // Auto-Hide Bottom Symbol Bar when Terminal is Off & not actively typing in editor
+  const showSymbolBar = showTerminal || isEditorFocused;
+
   return (
     <section className="flex flex-col h-full w-full bg-[#000000] min-w-0">
-      {/* Multi-Tab Bar + Editor Toolbar */}
-      <div className="flex items-center justify-between h-10 bg-[#000000] border-b border-[#2A2A2A] shrink-0">
-        <div className="flex items-center h-full overflow-x-auto min-w-0 flex-1">
-          {openTabs.map((tab) => {
-            const fileName = tab.path.split('/').pop() || tab.path;
-            const isActive = activeFile?.path === tab.path;
-            return (
-              <div
-                key={tab.path}
-                onClick={() => onSelectTab(tab.path)}
-                title={tab.path}
-                className={`group flex items-center gap-2 h-full px-3 border-r border-[#2A2A2A] cursor-pointer select-none whitespace-nowrap shrink-0 transition-colors ${
-                  isActive
-                    ? 'bg-[#121212] text-[#FFFFFF] border-b border-b-[#FFFFFF]'
-                    : 'bg-[#000000] text-[#888888] hover:text-[#FFFFFF] hover:bg-[#0A0A0A]'
-                }`}
-              >
-                <span className="text-xs font-mono">
-                  {fileName}
-                  {tab.isDirty ? ' *' : ''}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Close ${fileName}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseTab(tab.path);
-                  }}
-                  className="p-0.5 text-[#777777] hover:text-[#FFFFFF]"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Editor Utility Actions */}
-        {activeFile && (
-          <div className="flex items-center gap-1 px-2 border-l border-[#2A2A2A] h-full shrink-0 bg-[#000000]">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              title="Undo (Ctrl+Z)"
-              aria-label="Undo"
-              className="p-1.5 text-[#A0A0A0] hover:text-[#FFFFFF] disabled:opacity-30"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!canRedo}
-              title="Redo (Ctrl+Shift+Z)"
-              aria-label="Redo"
-              className="p-1.5 text-[#A0A0A0] hover:text-[#FFFFFF] disabled:opacity-30"
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowFindReplace((v) => !v)}
-              title="Find & Replace (Ctrl+F)"
-              aria-label="Find and Replace"
-              className={`p-1.5 transition-colors ${
-                showFindReplace
-                  ? 'text-[#000000] bg-[#FFFFFF]'
-                  : 'text-[#A0A0A0] hover:text-[#FFFFFF]'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyFile}
-              title="Copy File Source"
-              aria-label="Copy File Source"
-              className="p-1.5 text-[#A0A0A0] hover:text-[#FFFFFF]"
-            >
-              {copied ? (
-                <Check className="w-3.5 h-3.5 text-[#4EC9B0]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSaveFile(activeFile.path)}
-              title="Save File (Ctrl+S)"
-              aria-label="Save File"
-              className="p-1.5 text-[#A0A0A0] hover:text-[#FFFFFF]"
-            >
-              <Save className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Contextual Path + Cursor Breadcrumb Strip */}
-      {activeFile && (
-        <div className="flex items-center justify-between h-7 px-3 border-b border-[#2A2A2A] bg-[#000000] text-[11px] font-mono text-[#888888] shrink-0">
-          <span className="truncate">{activeFile.path}</span>
-          <div className="flex items-center gap-3 shrink-0 tabular-nums">
-            <span>
-              Ln {activeLineIndex + 1}, Col {activeCol}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{activeFile.language}</span>
-            <span aria-hidden="true">·</span>
-            <span>UTF-8</span>
-          </div>
-        </div>
-      )}
-
-      {/* Find & Replace Bar */}
-      {showFindReplace && activeFile && (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[#2A2A2A] bg-[#121212] shrink-0">
-          <div className="flex items-center gap-1.5 bg-[#000000] border border-[#2A2A2A] px-2 h-8 focus-within:border-[#FFFFFF]">
+      {/* Compact Inline Find / Find & Replace Bar (opened separately from ⋮ Menu) */}
+      {findMode !== 'none' && activeFile && (
+        <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[#2A2A2A] bg-[#121212] shrink-0 font-mono">
+          <div className="flex items-center gap-1.5 bg-[#000000] border border-[#2A2A2A] px-2 h-7 focus-within:border-[#FFFFFF]">
             <Search className="w-3.5 h-3.5 text-[#888888]" />
             <input
+              ref={findInputRef}
               type="text"
               value={findQuery}
-              onChange={(e) => setFindQuery(e.target.value)}
-              placeholder="Find..."
-              className="w-36 sm:w-44 bg-transparent text-xs font-mono text-[#FFFFFF] placeholder:text-[#666666] outline-none"
+              onChange={(e) => {
+                setFindQuery(e.target.value);
+                setActiveMatchIndex(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  jumpToMatch(e.shiftKey ? activeMatchIndex - 1 : activeMatchIndex + 1);
+                }
+                if (e.key === 'Escape') onFindModeChange('none');
+              }}
+              placeholder="Find in file..."
+              className="w-32 sm:w-44 bg-transparent text-xs text-[#FFFFFF] placeholder:text-[#666666] outline-none"
             />
             {findQuery && (
-              <span className="text-[11px] font-mono text-[#888888] tabular-nums">
-                {matchCount}
+              <span className="text-[10px] text-[#888888] tabular-nums">
+                {matchOffsets.length > 0
+                  ? `${Math.min(activeMatchIndex + 1, matchOffsets.length)}/${matchOffsets.length}`
+                  : '0'}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 bg-[#000000] border border-[#2A2A2A] px-2 h-8 focus-within:border-[#FFFFFF]">
-            <Replace className="w-3.5 h-3.5 text-[#888888]" />
-            <input
-              type="text"
-              value={replaceQuery}
-              onChange={(e) => setReplaceQuery(e.target.value)}
-              placeholder="Replace..."
-              className="w-36 sm:w-44 bg-transparent text-xs font-mono text-[#FFFFFF] placeholder:text-[#666666] outline-none"
-            />
-          </div>
+
           <button
             type="button"
-            onClick={handleReplaceAll}
-            disabled={!findQuery}
-            className="h-8 px-3 bg-[#FFFFFF] text-[#000000] text-xs font-mono font-medium disabled:opacity-40 whitespace-nowrap"
+            onClick={() => jumpToMatch(activeMatchIndex - 1)}
+            disabled={matchOffsets.length === 0}
+            title="Previous Match"
+            aria-label="Previous Match"
+            className="h-7 w-7 flex items-center justify-center bg-[#000000] border border-[#2A2A2A] hover:border-[#FFFFFF] text-[#CCCCCC] disabled:opacity-30"
           >
-            Replace All
+            <ChevronUp className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setShowFindReplace(false)}
-            aria-label="Close Find and Replace"
-            className="p-1.5 text-[#888888] hover:text-[#FFFFFF] ml-auto"
+            onClick={() => jumpToMatch(activeMatchIndex + 1)}
+            disabled={matchOffsets.length === 0}
+            title="Next Match"
+            aria-label="Next Match"
+            className="h-7 w-7 flex items-center justify-center bg-[#000000] border border-[#2A2A2A] hover:border-[#FFFFFF] text-[#CCCCCC] disabled:opacity-30"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
+
+          {findMode === 'replace' && (
+            <>
+              <div className="flex items-center gap-1.5 bg-[#000000] border border-[#2A2A2A] px-2 h-7 focus-within:border-[#FFFFFF]">
+                <Replace className="w-3.5 h-3.5 text-[#888888]" />
+                <input
+                  type="text"
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') onFindModeChange('none');
+                  }}
+                  placeholder="Replace with..."
+                  className="w-32 sm:w-40 bg-transparent text-xs text-[#FFFFFF] placeholder:text-[#666666] outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleReplaceSingle}
+                disabled={!findQuery || matchOffsets.length === 0}
+                className="h-7 px-2.5 bg-[#000000] border border-[#FFFFFF] text-[#FFFFFF] hover:bg-[#1E1E1E] text-[11px] font-medium disabled:opacity-35 whitespace-nowrap"
+              >
+                Replace
+              </button>
+              <button
+                type="button"
+                onClick={handleReplaceAll}
+                disabled={!findQuery || matchOffsets.length === 0}
+                className="h-7 px-2.5 bg-[#FFFFFF] text-[#000000] text-[11px] font-bold disabled:opacity-35 whitespace-nowrap"
+              >
+                Replace All
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onFindModeChange('none')}
+            aria-label="Close Find Bar"
+            className="p-1 text-[#888888] hover:text-[#FFFFFF] ml-auto"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Main Code Editor Canvas */}
+      {/* Main Code Editor Canvas — Starts Immediately Below Top Header Bar & Expands Full Height */}
       {!activeFile ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#000000]">
           <p className="text-sm font-mono text-[#FFFFFF]">No file open</p>
           <p className="text-xs text-[#888888] mt-1.5">
-            Select any Kotlin, Java, XML, or Gradle file from the Explorer to inspect and edit.
+            Open the Explorer drawer (≡) or select a template from the Unified Menu (⋮).
           </p>
         </div>
       ) : (
@@ -391,33 +380,40 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <div
             ref={gutterRef}
             aria-hidden="true"
-            className="w-12 sm:w-14 shrink-0 overflow-hidden border-r border-[#2A2A2A] bg-[#000000] py-3 select-none text-right font-mono text-[13px] leading-[21px] tabular-nums"
+            className="w-11 sm:w-13 shrink-0 overflow-hidden border-r border-[#2A2A2A] bg-[#000000] py-2.5 select-none text-right font-mono text-[13px] leading-[21px] tabular-nums"
           >
-            {lines.map((_, idx) => (
-              <div
-                key={idx}
-                className={`pr-3 ${
-                  idx === activeLineIndex
-                    ? 'text-[#FFFFFF] bg-[#121212]'
-                    : 'text-[#666666]'
-                }`}
-              >
-                {idx + 1}
-              </div>
-            ))}
+            {lines.map((_, idx) => {
+              const diag = diagnosticByLine.get(idx);
+              return (
+                <div
+                  key={idx}
+                  className={`pr-2.5 ${
+                    diag
+                      ? diag.severity === 'error'
+                        ? 'text-[#F48771] bg-[#240F0F]'
+                        : 'text-[#FFFFFF] bg-[#1A1A1A]'
+                      : idx === activeLineIndex
+                        ? 'text-[#FFFFFF] bg-[#121212]'
+                        : 'text-[#666666]'
+                  }`}
+                >
+                  {idx + 1}
+                </div>
+              );
+            })}
           </div>
 
           {/* Synchronized Syntax Highlight Overlay + Transparent Textarea */}
           <div className="relative flex-1 min-w-0 overflow-hidden">
-            {/* Highlighted Layer */}
             <div
               ref={preRef}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 overflow-hidden py-3 px-4 font-mono text-[13px] leading-[21px] whitespace-pre"
+              className="pointer-events-none absolute inset-0 overflow-hidden py-2.5 px-3.5 font-mono text-[13px] leading-[21px] whitespace-pre"
             >
               {lines.map((line, lineIdx) => {
                 const tokens = tokenizeLine(line, activeFile.language);
                 const isActive = lineIdx === activeLineIndex;
+                const diag = diagnosticByLine.get(lineIdx);
                 const lineOffset = lineStartOffsets[lineIdx] || 0;
                 const lineHasBracket =
                   bracketPair !== null &&
@@ -429,7 +425,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 return (
                   <div
                     key={lineIdx}
-                    className={`min-h-[21px] ${isActive ? 'bg-[#121212]' : ''}`}
+                    className={`min-h-[21px] ${
+                      diag
+                        ? 'bg-[#1D0D0D] underline decoration-wavy decoration-[#F48771]'
+                        : isActive
+                          ? 'bg-[#121212]'
+                          : ''
+                    }`}
                   >
                     {tokens.length === 0 ? (
                       ' '
@@ -452,10 +454,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               })}
             </div>
 
-            {/* Interactive Textarea */}
             <textarea
               ref={textareaRef}
               value={activeFile.content}
+              onFocus={() => setIsEditorFocused(true)}
+              onBlur={() => setIsEditorFocused(false)}
               onChange={(e) => {
                 onChangeContent(activeFile.path, e.target.value);
                 setCursorOffset(e.target.selectionStart || 0);
@@ -469,27 +472,52 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               autoComplete="off"
               autoCorrect="off"
               aria-label={`Code editor for ${activeFile.path}`}
-              className="editor-textarea absolute inset-0 w-full h-full py-3 px-4 font-mono text-[13px] leading-[21px] overflow-auto"
+              className="editor-textarea absolute inset-0 w-full h-full py-2.5 px-3.5 font-mono text-[13px] leading-[21px] overflow-auto"
             />
           </div>
         </div>
       )}
 
-      {/* Quick Symbol Shortcut Bar (Mobile & Desktop Hardware Accessory Bar) */}
-      <div className="flex items-center gap-1 h-10 px-2 border-t border-[#2A2A2A] bg-[#121212] overflow-x-auto shrink-0">
-        {QUICK_SYMBOLS.map((sym) => (
-          <button
-            key={sym}
-            type="button"
-            onClick={() => insertSymbolAtCursor(sym)}
-            disabled={!activeFile}
-            title={`Insert ${sym}`}
-            className="h-7 min-w-[32px] px-2 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-xs font-medium transition-colors shrink-0 disabled:opacity-40"
-          >
-            {sym}
-          </button>
-        ))}
-      </div>
+      {/* Inline LSP Diagnostic Banner (only shown when active line has a diagnostic) */}
+      {activeLineDiag && (
+        <div className="flex items-center justify-between gap-2 px-3 py-1 bg-[#1A0D0D] border-t border-[#F48771] text-[11px] font-mono text-[#FFFFFF] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-3.5 h-3.5 text-[#F48771] shrink-0" />
+            <span className="truncate">
+              [{activeLineDiag.source}] Ln {activeLineDiag.line}: {activeLineDiag.message}
+            </span>
+          </div>
+          {onOpenSwarmForDiagnostics && (
+            <button
+              type="button"
+              onClick={onOpenSwarmForDiagnostics}
+              className="px-2 py-0.5 bg-[#FFFFFF] text-[#000000] text-[10px] font-bold shrink-0"
+            >
+              Auto-Fix Swarm
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Auto-Hiding Pure Coding Symbol Bar (Hidden completely when Terminal is off & editor not focused; NO Save/Copy/Find/Undo/Redo) */}
+      {showSymbolBar && activeFile && (
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          className="flex items-center gap-1 h-8 px-2 border-t border-[#2A2A2A] bg-[#121212] shrink-0 overflow-x-auto no-scrollbar"
+        >
+          {QUICK_SYMBOLS.map((sym) => (
+            <button
+              key={sym}
+              type="button"
+              onClick={() => insertSymbolAtCursor(sym)}
+              title={`Insert ${sym}`}
+              className="h-6 min-w-[28px] px-1.5 bg-[#000000] hover:bg-[#FFFFFF] text-[#FFFFFF] hover:text-[#000000] border border-[#2A2A2A] font-mono text-xs font-medium transition-colors shrink-0"
+            >
+              {sym}
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
 };

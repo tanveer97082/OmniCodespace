@@ -28,8 +28,12 @@ import com.omnicodespace.ide.terminal.TerminalSessionManager
 
 /**
  * Custom Native Android Terminal Emulator View (XML + RecyclerView + Java TerminalSessionManager).
- * Features: Multi-tab concurrent shells, ANSI escape color parser, pinch-to-zoom font scaling,
- * command history, long-press copy, and virtual key bar (ESC, TAB, CTRL, ALT, UP, DOWN, LEFT, RIGHT, |, /, -).
+ * Layout stack (top to bottom):
+ * 1) Terminal Header Bar (`Terminal /system/bin/sh` + session tabs)
+ * 2) Expanded Horizontally Scrollable Shortcut Bar (Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+L, Esc, Tab,
+ *    Up, Down, Left, Right, Home, End, |, /, -, ~, &&, Run Gradle Check)
+ * 3) Top-Positioned Command Input Prompt Row (`omni:local$ `)
+ * 4) ANSI Output Stream RecyclerView
  */
 class NativeTerminalView @JvmOverloads constructor(
     context: Context,
@@ -48,8 +52,7 @@ class NativeTerminalView @JvmOverloads constructor(
     private var activeSessionId: String? = null
     private var sessionManager: TerminalSessionManager? = null
 
-    private var ctrlArmed = false
-    private var altArmed = false
+    private val commandHistory = mutableListOf<String>()
     private var historyIndex = -1
     private var fontSizeSp = 12f
 
@@ -69,7 +72,7 @@ class NativeTerminalView @JvmOverloads constructor(
         virtualKeysContainer = findViewById(R.id.terminalVirtualKeysContainer)
 
         recyclerView.layoutManager = LinearLayoutManager(context).apply {
-            stackFromEnd = true
+            stackFromEnd = false
         }
         recyclerView.adapter = lineAdapter
 
@@ -115,7 +118,7 @@ class NativeTerminalView @JvmOverloads constructor(
             })
 
             sessionBuffers[session.id] = mutableListOf(
-                AnsiColorParser.parse("\u001B[36mOmniCodespace Linux Shell [$title] ready\u001B[0m", false)
+                AnsiColorParser.parse("\u001B[36mOmniCodespace Linux Shell [$title] ready · /files/workspaces/local\u001B[0m", false)
             )
             sessionOrder.add(session.id)
 
@@ -129,10 +132,15 @@ class NativeTerminalView @JvmOverloads constructor(
 
     fun runCommandInActiveSession(command: String) {
         val sid = activeSessionId ?: return
-        if (command.trim() == "clear") {
+        val trimmed = command.trim()
+        if (trimmed == "clear") {
             sessionBuffers[sid]?.clear()
             lineAdapter.submitLines(emptyList())
             return
+        }
+        if (trimmed.isNotEmpty()) {
+            commandHistory.add(trimmed)
+            historyIndex = -1
         }
         appendLine(sid, AnsiColorParser.parse("\u001B[1;37m$ $command\u001B[0m", false))
         sessionManager?.sendCommand(sid, command)
@@ -201,7 +209,14 @@ class NativeTerminalView @JvmOverloads constructor(
     }
 
     private fun setupVirtualKeyBar() {
-        val keys = listOf("ESC", "TAB", "CTRL", "ALT", "UP", "DOWN", "LEFT", "RIGHT", "|", "/", "-")
+        val keys = listOf(
+            "Ctrl+C", "Ctrl+D", "Ctrl+Z", "Ctrl+L",
+            "Esc", "Tab",
+            "Up", "Down", "Left", "Right",
+            "Home", "End",
+            "|", "/", "-", "~", "&&",
+            "Run Gradle Check"
+        )
         val density = resources.displayMetrics.density
 
         keys.forEach { keyLabel ->
@@ -211,51 +226,82 @@ class NativeTerminalView @JvmOverloads constructor(
                 typeface = Typeface.MONOSPACE
                 gravity = Gravity.CENTER
                 setTextColor(context.getColor(R.color.omni_pure_white))
-                setBackgroundResource(R.drawable.bg_window_unfocused)
+                setBackgroundResource(
+                    if (keyLabel == "Run Gradle Check") R.drawable.bg_window_focused
+                    else R.drawable.bg_surface_bordered
+                )
                 setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
-                setOnClickListener { handleVirtualKey(keyLabel, this) }
+                setOnClickListener { handleVirtualKey(keyLabel) }
             }
             val lp = LayoutParams(LayoutParams.WRAP_CONTENT, (26 * density).toInt()).apply {
-                marginEnd = (5 * density).toInt()
+                marginEnd = (6 * density).toInt()
             }
             virtualKeysContainer.addView(keyView, lp)
         }
     }
 
-    private fun handleVirtualKey(label: String, keyButton: TextView) {
+    private fun handleVirtualKey(label: String) {
         val sid = activeSessionId ?: return
         when (label) {
-            "ESC" -> sessionManager?.sendRawKey(sid, "\u001B")
-            "TAB" -> sessionManager?.sendRawKey(sid, "\t")
-            "CTRL" -> {
-                ctrlArmed = !ctrlArmed
-                keyButton.setBackgroundResource(
-                    if (ctrlArmed) R.drawable.bg_window_focused else R.drawable.bg_window_unfocused
-                )
-                if (ctrlArmed) {
-                    // Send Ctrl+C interrupt immediately if input is empty
-                    if (etInput.text.isNullOrEmpty()) {
-                        sessionManager?.sendRawKey(sid, "\u0003")
-                        ctrlArmed = false
-                        keyButton.setBackgroundResource(R.drawable.bg_window_unfocused)
-                    }
+            "Ctrl+C" -> {
+                etInput.setText("")
+                sessionManager?.sendRawKey(sid, "\u0003")
+                appendLine(sid, AnsiColorParser.parse("^C", true))
+            }
+            "Ctrl+D" -> sessionManager?.sendRawKey(sid, "\u0004")
+            "Ctrl+Z" -> sessionManager?.sendRawKey(sid, "\u001A")
+            "Ctrl+L" -> {
+                sessionBuffers[sid]?.clear()
+                lineAdapter.submitLines(emptyList())
+            }
+            "Esc" -> {
+                etInput.setText("")
+                sessionManager?.sendRawKey(sid, "\u001B")
+            }
+            "Tab" -> sessionManager?.sendRawKey(sid, "\t")
+            "Up" -> {
+                if (commandHistory.isNotEmpty()) {
+                    historyIndex = if (historyIndex == -1) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0)
+                    etInput.setText(commandHistory[historyIndex])
+                    etInput.setSelection(etInput.text?.length ?: 0)
+                } else {
+                    sessionManager?.sendRawKey(sid, "\u001B[A")
                 }
             }
-            "ALT" -> {
-                altArmed = !altArmed
-                keyButton.setBackgroundResource(
-                    if (altArmed) R.drawable.bg_window_focused else R.drawable.bg_window_unfocused
-                )
+            "Down" -> {
+                if (historyIndex != -1) {
+                    if (historyIndex >= commandHistory.lastIndex) {
+                        historyIndex = -1
+                        etInput.setText("")
+                    } else {
+                        historyIndex++
+                        etInput.setText(commandHistory[historyIndex])
+                        etInput.setSelection(etInput.text?.length ?: 0)
+                    }
+                } else {
+                    sessionManager?.sendRawKey(sid, "\u001B[B")
+                }
             }
-            "UP" -> sessionManager?.sendRawKey(sid, "\u001B[A")
-            "DOWN" -> sessionManager?.sendRawKey(sid, "\u001B[B")
-            "RIGHT" -> sessionManager?.sendRawKey(sid, "\u001B[C")
-            "LEFT" -> sessionManager?.sendRawKey(sid, "\u001B[D")
-            "|", "/", "-" -> {
-                val pos = etInput.selectionStart.coerceAtLeast(0)
-                etInput.text?.insert(pos, label)
+            "Left" -> {
+                val pos = (etInput.selectionStart - 1).coerceAtLeast(0)
+                etInput.setSelection(pos)
             }
+            "Right" -> {
+                val pos = (etInput.selectionStart + 1).coerceAtMost(etInput.text?.length ?: 0)
+                etInput.setSelection(pos)
+            }
+            "Home" -> etInput.setSelection(0)
+            "End" -> etInput.setSelection(etInput.text?.length ?: 0)
+            "|", "/", "-", "~" -> insertIntoInput(label)
+            "&&" -> insertIntoInput(" && ")
+            "Run Gradle Check" -> runCommandInActiveSession("./gradlew assembleDebug")
         }
+    }
+
+    private fun insertIntoInput(token: String) {
+        val pos = etInput.selectionStart.coerceAtLeast(0)
+        etInput.text?.insert(pos, token)
+        etInput.requestFocus()
     }
 
     private inner class TerminalLineAdapter : RecyclerView.Adapter<TerminalLineAdapter.LineVH>() {

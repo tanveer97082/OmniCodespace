@@ -277,6 +277,8 @@ class FloatingWindowManager(
         }
     }
 
+    fun findWindow(id: String): ManagedWindow? = windows[id]
+
     fun restoreWindow(window: ManagedWindow) {
         window.frameView.visibility = View.VISIBLE
         removeDockPill(window)

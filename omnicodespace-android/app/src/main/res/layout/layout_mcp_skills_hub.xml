@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_pitch_black"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <!-- Header & Discovery Trigger -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvMcpHubSummary"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="MCP HUB · 4 NATIVE CONNECTORS"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnDiscoverMcp"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@color/omni_pure_white"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="Discover Tools"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="10dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- Built-in & Custom MCP Servers Toggle List -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="ACTIVE MCP SERVERS (NATIVE · STDIO · HTTP/SSE)"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/llMcpServerList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical" />
+
+        <!-- Add Custom Open-Source MCP Server JSON -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:fontFamily="monospace"
+            android:text="ADD OPEN-SOURCE MCP SERVER (JSON: command/args/env OR url)"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etCustomMcpJson"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:gravity="top|start"
+            android:hint='{"name":"mcp-fetch","command":"uvx","args":["mcp-server-fetch"],"env":{}}'
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:minLines="3"
+            android:padding="8dp"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnAddCustomMcpServer"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_focused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="+ Add Custom MCP Server"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="12dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- Discovered Tools / Resources / Prompts Log -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="DISCOVERED TOOLS · RESOURCES · PROMPTS"
+            android:textColor="@color/omni_muted_text"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvMcpDiscoveredOutput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@color/omni_surface_dark"
+            android:fontFamily="monospace"
+            android:padding="8dp"
+            android:text="Tap 'Discover Tools' to enumerate tools/list, resources/list &amp; prompts/list."
+            android:textColor="@color/syntax_type"
+            android:textSize="10sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="12dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- Custom User Skills (Synced with Supabase agent_skills) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="CUSTOM USER SKILLS (SUPABASE agent_skills)"
+                android:textColor="@color/omni_muted_text"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSyncSkillsSupabase"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_window_focused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Sync Cloud"
+                android:textColor="@color/syntax_type"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/llCustomSkillsList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical" />
+
+        <EditText
+            android:id="@+id/etSkillName"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="Skill name (e.g., Security Audit)"
+            android:inputType="text"
+            android:paddingHorizontal="8dp"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <EditText
+            android:id="@+id/etSkillTrigger"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="Trigger slash command (e.g., /audit)"
+            android:inputType="text"
+            android:paddingHorizontal="8dp"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <EditText
+            android:id="@+id/etSkillPrompt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="Markdown prompt instructions..."
+            android:inputType="textMultiLine"
+            android:minLines="2"
+            android:padding="8dp"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <EditText
+            android:id="@+id/etSkillScript"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="Optional bash/python script command"
+            android:inputType="text"
+            android:paddingHorizontal="8dp"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_muted_text"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnSaveCustomSkill"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="8dp"
+            android:background="@color/omni_pure_white"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Save Custom Skill"
+            android:textColor="@color/omni_pitch_black"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+    </LinearLayout>
+</ScrollView>

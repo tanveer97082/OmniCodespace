@@ -64,3 +64,12 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

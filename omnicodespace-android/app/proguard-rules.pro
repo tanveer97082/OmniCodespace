@@ -30,9 +30,15 @@
 -dontwarn org.apache.commons.compress.**
 -dontwarn org.tukaani.xz.**
 
-# Java Terminal PTY, ANSI Parser, Archive Extractor, Security Vault
+# Java Terminal PTY, ANSI Parser, Archive Extractor, Security Vault, Embedded Web IDE Server
 -keep class com.omnicodespace.ide.terminal.** { *; }
 -keep class com.omnicodespace.ide.security.** { *; }
 -keep class com.omnicodespace.ide.util.** { *; }
+-keep class com.omnicodespace.ide.server.** { *; }
 -keep class com.omnicodespace.ide.ui.editor.CodeEditorView { *; }
 -keep class com.omnicodespace.ide.ui.terminal.NativeTerminalView { *; }
+-keep class com.omnicodespace.ide.data.mcp.** { *; }
+-keep class com.omnicodespace.ide.data.autonomous.** { *; }
+-keep class com.omnicodespace.ide.data.build.** { *; }
+-dontwarn fi.iki.elonen.**
+-dontwarn com.google.zxing.**

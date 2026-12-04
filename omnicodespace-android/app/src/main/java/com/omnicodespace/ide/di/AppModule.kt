@@ -6,6 +6,7 @@ import com.omnicodespace.ide.data.git.GitSyncEngine
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
 import com.omnicodespace.ide.data.local.OmniDatabase
 import com.omnicodespace.ide.data.local.ProjectDao
+import com.omnicodespace.ide.data.local.SymbolDao
 import com.omnicodespace.ide.data.local.ToolchainDao
 import com.omnicodespace.ide.data.supabase.SupabaseClientProvider
 import com.omnicodespace.ide.security.SecureTokenVault
@@ -37,6 +38,9 @@ object AppModule {
 
     @Provides
     fun provideToolchainDao(db: OmniDatabase): ToolchainDao = db.toolchainDao()
+
+    @Provides
+    fun provideSymbolDao(db: OmniDatabase): SymbolDao = db.symbolDao()
 
     @Provides
     @Singleton

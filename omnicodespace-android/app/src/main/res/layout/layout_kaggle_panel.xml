@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:orientation="vertical">
+
+    <!-- Kaggle GPU/TPU Session Controls -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/omni_surface_dark"
+        android:orientation="vertical"
+        android:padding="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvKaggleStatus"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="Kaggle Worker: Idle"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnKaggleAccelToggle"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="GPU T4 x2"
+                android:textColor="@color/syntax_type"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnKagglePushStart"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Push &amp; Start"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnKaggleCheckStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="26dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Status"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- Cloudflare / OpenAI-Compatible Endpoint URL + Model -->
+        <EditText
+            android:id="@+id/etAiEndpointUrl"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="https://xxxx.trycloudflare.com/v1 (Auto-fetched from Supabase)"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:paddingHorizontal="8dp"
+            android:singleLine="true"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_line_number"
+            android:textSize="11sp" />
+
+        <EditText
+            android:id="@+id/etAiModelId"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:hint="huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated"
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:paddingHorizontal="8dp"
+            android:singleLine="true"
+            android:text="huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated"
+            android:textColor="@color/syntax_variable"
+            android:textColorHint="@color/omni_line_number"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Live Streaming SSE Chat & Code Output -->
+    <ScrollView
+        android:id="@+id/svAiChatStream"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/omni_pitch_black"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/tvAiStreamOutput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:lineSpacingMultiplier="1.3"
+            android:text="Ready. Push Kaggle GPU/TPU worker or paste any OpenAI-compatible Cloudflare tunnel URL to stream code generation."
+            android:textColor="@color/syntax_default"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
+
+    <!-- Code Block Action Bar: Apply to Active File / Run in Terminal -->
+    <LinearLayout
+        android:id="@+id/aiCodeActionBar"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:background="@color/omni_surface_dark"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/btnAiApplyToFile"
+            android:layout_width="0dp"
+            android:layout_height="26dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_white_button"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Apply to Active File"
+            android:textColor="@color/omni_pitch_black"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAiRunInTerminal"
+            android:layout_width="0dp"
+            android:layout_height="26dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_window_focused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Run in Terminal"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Prompt Composer -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:background="@color/omni_surface_dark"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <EditText
+            android:id="@+id/etAiPrompt"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:fontFamily="monospace"
+            android:hint="Ask model to write, refactor, or debug code..."
+            android:importantForAutofill="no"
+            android:inputType="text"
+            android:singleLine="true"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_line_number"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/btnAiSendPrompt"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:background="@drawable/bg_white_button"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="Stream"
+            android:textColor="@color/omni_pitch_black"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>
