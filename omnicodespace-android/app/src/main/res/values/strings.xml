@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OmniCodespace</string>
+    <string name="continue_with_google">Continue with Google</string>
+    <string name="skip_login_local">Skip Login (Work Locally)</string>
+    <string name="connect_github">Connect GitHub</string>
+    <string name="sync_push_cloud">Sync / Push to Cloud</string>
+    <string name="toolchains_title">Toolchains &amp; Runtimes</string>
+</resources>

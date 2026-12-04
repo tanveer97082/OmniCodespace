@@ -1,0 +1,6 @@
+{
+  "name": "OmniCodespace",
+  "description": "Production-ready Android Native (Kotlin, Jetpack Compose, XML, Java) developer IDE with hybrid local/cloud workspace, VS Code Dark+ editor, embedded terminal, and toolchain manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

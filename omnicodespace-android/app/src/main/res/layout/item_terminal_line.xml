@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvTerminalLine"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:fontFamily="monospace"
+    android:lineSpacingMultiplier="1.2"
+    android:paddingVertical="1dp"
+    android:textColor="@color/omni_pure_white"
+    android:textIsSelectable="true"
+    android:textSize="12sp" />

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strict OmniCodespace Pure Pitch Black & Crisp White Palette -->
+    <color name="omni_pitch_black">#FF000000</color>
+    <color name="omni_surface_dark">#FF121212</color>
+    <color name="omni_divider_gray">#FF2A2A2A</color>
+    <color name="omni_pure_white">#FFFFFFFF</color>
+    <color name="omni_muted_text">#FFA0A0A0</color>
+    <color name="omni_line_number">#FF6E6E6E</color>
+    <color name="omni_error_line_bg">#FF3A1616</color>
+    <color name="omni_bracket_match_bg">#FF264F78</color>
+
+    <!-- VS Code Dark+ Syntax Highlighting Colors -->
+    <color name="syntax_keyword">#FF569CD6</color>
+    <color name="syntax_string">#FFCE9178</color>
+    <color name="syntax_function">#FFDCDCAA</color>
+    <color name="syntax_comment">#FF6A9955</color>
+    <color name="syntax_type">#FF4EC9B0</color>
+    <color name="syntax_variable">#FF9CDCFE</color>
+    <color name="syntax_default">#FFD4D4D4</color>
+</resources>

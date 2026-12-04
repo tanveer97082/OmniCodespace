@@ -1,0 +1,241 @@
+package com.omnicodespace.ide.terminal;
+
+import android.content.Context;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Phase 2 Multi-Session Java PTY/Shell Terminal Manager.
+ * Manages concurrent /system/bin/sh sessions with dynamic PATH discovery across
+ * filesDir/usr/bin and all installed ARM64 SDK subdirectories (python, node, go, rust, jdk, llvm, git).
+ */
+public final class TerminalSessionManager {
+
+    public interface SessionListener {
+        void onOutput(@NonNull String sessionId, @NonNull String line, boolean isError);
+        void onSessionExited(@NonNull String sessionId, int exitCode);
+    }
+
+    public static final class TerminalSession {
+        public final String id;
+        public final String title;
+        final Process process;
+        final BufferedWriter stdin;
+        final AtomicBoolean alive = new AtomicBoolean(true);
+        final List<String> history = new ArrayList<>();
+
+        TerminalSession(String id, String title, Process process) {
+            this.id = id;
+            this.title = title;
+            this.process = process;
+            this.stdin = new BufferedWriter(
+                    new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8)
+            );
+        }
+
+        public List<String> getHistory() {
+            return Collections.unmodifiableList(history);
+        }
+    }
+
+    private final File workspaceDir;
+    private final File usrRootDir;
+    private final File usrBinDir;
+    private final File usrLibDir;
+    private final File tmpDir;
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final Map<String, TerminalSession> sessions = Collections.synchronizedMap(new LinkedHashMap<>());
+
+    public TerminalSessionManager(@NonNull Context context, @NonNull File workspaceDir) {
+        this.workspaceDir = workspaceDir;
+        this.usrRootDir = new File(context.getFilesDir(), "usr");
+        this.usrBinDir = new File(usrRootDir, "bin");
+        this.usrLibDir = new File(usrRootDir, "lib");
+        this.tmpDir = new File(usrRootDir, "tmp");
+
+        if (!workspaceDir.exists()) workspaceDir.mkdirs();
+        if (!usrBinDir.exists()) usrBinDir.mkdirs();
+        if (!usrLibDir.exists()) usrLibDir.mkdirs();
+        if (!tmpDir.exists()) tmpDir.mkdirs();
+    }
+
+    /**
+     * Dynamically constructs PATH and LD_LIBRARY_PATH including all installed official ARM64 toolchains.
+     */
+    @NonNull
+    public String buildDynamicPath(@Nullable String existingPath) {
+        StringBuilder pathBuilder = new StringBuilder();
+        pathBuilder.append(usrBinDir.getAbsolutePath());
+
+        File[] sdkDirs = usrRootDir.listFiles();
+        if (sdkDirs != null) {
+            for (File dir : sdkDirs) {
+                if (dir.isDirectory()) {
+                    File nestedBin = new File(dir, "bin");
+                    if (nestedBin.exists() && nestedBin.isDirectory()) {
+                        pathBuilder.append(":").append(nestedBin.getAbsolutePath());
+                    }
+                    // Handle single top-level extracted folder (e.g. node-v22.11.0-linux-arm64/bin)
+                    File[] children = dir.listFiles();
+                    if (children != null) {
+                        for (File child : children) {
+                            File subBin = new File(child, "bin");
+                            if (subBin.exists() && subBin.isDirectory()) {
+                                pathBuilder.append(":").append(subBin.getAbsolutePath());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pathBuilder.append(":").append(existingPath != null ? existingPath : "/system/bin:/system/xbin");
+        return pathBuilder.toString();
+    }
+
+    @NonNull
+    public String buildDynamicLdLibraryPath() {
+        StringBuilder libBuilder = new StringBuilder();
+        libBuilder.append(usrLibDir.getAbsolutePath());
+
+        File[] sdkDirs = usrRootDir.listFiles();
+        if (sdkDirs != null) {
+            for (File dir : sdkDirs) {
+                if (dir.isDirectory()) {
+                    File nestedLib = new File(dir, "lib");
+                    if (nestedLib.exists() && nestedLib.isDirectory()) {
+                        libBuilder.append(":").append(nestedLib.getAbsolutePath());
+                    }
+                }
+            }
+        }
+        return libBuilder.toString();
+    }
+
+    @NonNull
+    public synchronized TerminalSession createSession(@NonNull String title, @NonNull SessionListener listener)
+            throws IOException {
+        String sessionId = UUID.randomUUID().toString().substring(0, 8);
+
+        ProcessBuilder pb = new ProcessBuilder("/system/bin/sh");
+        pb.directory(workspaceDir);
+        pb.redirectErrorStream(false);
+
+        Map<String, String> env = pb.environment();
+        env.put("PATH", buildDynamicPath(env.get("PATH")));
+        env.put("LD_LIBRARY_PATH", buildDynamicLdLibraryPath());
+        env.put("HOME", workspaceDir.getAbsolutePath());
+        env.put("TMPDIR", tmpDir.getAbsolutePath());
+        env.put("TERM", "xterm-256color");
+        env.put("COLORTERM", "truecolor");
+        env.put("LANG", "C.UTF-8");
+        env.put("OMNI_USR", usrRootDir.getAbsolutePath());
+
+        Process proc = pb.start();
+        TerminalSession session = new TerminalSession(sessionId, title, proc);
+        sessions.put(sessionId, session);
+
+        executor.execute(() -> pumpStream(session, proc.getInputStream(), false, listener));
+        executor.execute(() -> pumpStream(session, proc.getErrorStream(), true, listener));
+        executor.execute(() -> {
+            try {
+                int code = proc.waitFor();
+                session.alive.set(false);
+                listener.onSessionExited(sessionId, code);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        return session;
+    }
+
+    private void pumpStream(TerminalSession session, InputStream stream, boolean isError, SessionListener listener) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                listener.onOutput(session.id, line, isError);
+            }
+        } catch (IOException e) {
+            if (session.alive.get()) {
+                listener.onOutput(session.id, "Stream error: " + e.getMessage(), true);
+            }
+        }
+    }
+
+    public void sendCommand(@NonNull String sessionId, @NonNull String command) {
+        TerminalSession session = sessions.get(sessionId);
+        if (session == null || !session.alive.get()) return;
+        if (!command.trim().isEmpty()) {
+            session.history.add(command);
+        }
+        executor.execute(() -> {
+            try {
+                session.stdin.write(command);
+                session.stdin.newLine();
+                session.stdin.flush();
+            } catch (IOException ignored) {
+            }
+        });
+    }
+
+    public void exportUpdatedPathToAllSessions() {
+        String exportCmd = "export PATH=\"" + buildDynamicPath("/system/bin:/system/xbin")
+                + "\" LD_LIBRARY_PATH=\"" + buildDynamicLdLibraryPath() + "\"";
+        for (String id : new ArrayList<>(sessions.keySet())) {
+            sendCommand(id, exportCmd);
+        }
+    }
+
+    public void sendRawKey(@NonNull String sessionId, @NonNull String sequence) {
+        TerminalSession session = sessions.get(sessionId);
+        if (session == null || !session.alive.get()) return;
+        executor.execute(() -> {
+            try {
+                session.stdin.write(sequence);
+                session.stdin.flush();
+            } catch (IOException ignored) {
+            }
+        });
+    }
+
+    public void closeSession(@NonNull String sessionId) {
+        TerminalSession session = sessions.remove(sessionId);
+        if (session == null) return;
+        session.alive.set(false);
+        try {
+            session.stdin.close();
+        } catch (IOException ignored) {
+        }
+        session.process.destroyForcibly();
+    }
+
+    public int getActiveSessionCount() {
+        return sessions.size();
+    }
+
+    public void shutdownAll() {
+        for (String id : new ArrayList<>(sessions.keySet())) {
+            closeSession(id);
+        }
+        executor.shutdownNow();
+    }
+}

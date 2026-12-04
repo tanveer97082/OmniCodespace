@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/omni_pitch_black"
+    android:orientation="vertical">
+
+    <!-- Multi-Session Terminal Tabs + New Session Button -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:background="@color/omni_surface_dark"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.tabs.TabLayout
+            android:id="@+id/terminalTabLayout"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@color/omni_surface_dark"
+            app:tabIndicatorColor="@color/omni_pure_white"
+            app:tabIndicatorHeight="2dp"
+            app:tabMode="scrollable"
+            app:tabSelectedTextColor="@color/omni_pure_white"
+            app:tabTextAppearance="@style/OmniTabTextAppearance"
+            app:tabTextColor="@color/omni_muted_text" />
+
+        <TextView
+            android:id="@+id/btnNewTerminalSession"
+            android:layout_width="30dp"
+            android:layout_height="26dp"
+            android:layout_marginHorizontal="6dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="+"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Pinch-to-Zoom ANSI Terminal Output RecyclerView -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvTerminalOutput"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/omni_pitch_black"
+        android:clipToPadding="false"
+        android:padding="8dp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Interactive Shell Input Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:background="@color/omni_pitch_black"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp">
+
+        <TextView
+            android:id="@+id/tvTerminalPrompt"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="omni$ "
+            android:textColor="@color/syntax_type"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etTerminalInput"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@android:color/transparent"
+            android:fontFamily="monospace"
+            android:hint="Enter Linux command..."
+            android:imeOptions="actionSend"
+            android:importantForAutofill="no"
+            android:inputType="textNoSuggestions|textVisiblePassword"
+            android:singleLine="true"
+            android:textColor="@color/omni_pure_white"
+            android:textColorHint="@color/omni_line_number"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/omni_divider_gray" />
+
+    <!-- Dedicated Virtual Key Bar (ESC TAB CTRL ALT UP DOWN LEFT RIGHT | / -) -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:background="@color/omni_surface_dark"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/terminalVirtualKeysContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp" />
+    </HorizontalScrollView>
+</LinearLayout>

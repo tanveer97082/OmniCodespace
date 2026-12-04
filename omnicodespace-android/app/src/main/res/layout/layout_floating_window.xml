@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floatingWindowRoot"
+    android:layout_width="320dp"
+    android:layout_height="380dp"
+    android:background="@drawable/bg_window_focused"
+    android:clickable="true"
+    android:focusable="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="1dp">
+
+        <!-- Draggable Window Title Bar -->
+        <LinearLayout
+            android:id="@+id/windowTitleBar"
+            android:layout_width="match_parent"
+            android:layout_height="34dp"
+            android:background="@color/omni_surface_dark"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <TextView
+                android:id="@+id/tvWindowTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:text="Window"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnWindowSnap"
+                android:layout_width="28dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="[]"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnWindowMinimize"
+                android:layout_width="26dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="_"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnWindowMaximize"
+                android:layout_width="26dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnWindowClose"
+                android:layout_width="26dp"
+                android:layout_height="24dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="x"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/omni_divider_gray" />
+
+        <!-- Embedded Window Content Host -->
+        <FrameLayout
+            android:id="@+id/windowContentContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@color/omni_pitch_black" />
+    </LinearLayout>
+
+    <!-- Bottom-Right Corner Drag-to-Resize Handle -->
+    <TextView
+        android:id="@+id/windowResizeHandle"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:layout_gravity="bottom|end"
+        android:background="@color/omni_surface_dark"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:text="/"
+        android:textColor="@color/omni_pure_white"
+        android:textSize="12sp" />
+</FrameLayout>
