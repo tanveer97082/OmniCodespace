@@ -63,10 +63,11 @@ class GitSyncEngine @Inject constructor(
         }
 
     suspend fun stageAll(workspaceDir: File): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatching<Unit> {
             initOrOpen(workspaceDir).use { git ->
                 git.add().addFilepattern(".").call()
             }
+            Unit
         }
     }
 
@@ -100,7 +101,7 @@ class GitSyncEngine @Inject constructor(
 
     suspend fun pushToGitHub(workspaceDir: File, remoteUrl: String, branch: String = "main"): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatching<Unit> {
                 val creds = credentials() ?: error("Connect GitHub before pushing.")
                 initOrOpen(workspaceDir).use { git ->
                     val existingRemotes = git.remoteList().call().map { it.name }
@@ -116,6 +117,7 @@ class GitSyncEngine @Inject constructor(
                         .setCredentialsProvider(creds)
                         .call()
                 }
+                Unit
             }
         }
 
@@ -127,7 +129,7 @@ class GitSyncEngine @Inject constructor(
 
     suspend fun switchOrCreateBranch(workspaceDir: File, branchName: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runCatching<Unit> {
                 initOrOpen(workspaceDir).use { git ->
                     val exists = git.branchList().call()
                         .any { it.name == "refs/heads/$branchName" }
@@ -136,6 +138,7 @@ class GitSyncEngine @Inject constructor(
                         .setName(branchName)
                         .call()
                 }
+                Unit
             }
         }
 }

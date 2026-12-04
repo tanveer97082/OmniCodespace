@@ -1640,14 +1640,14 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 workerView.beginAssistantStream(mode, scope)
                 lifecycleScope.launch {
                     aiChatStreamClient.streamChatCompletion(
-                        endpointUrl = activeEndpoint,
+                        baseEndpointUrl = activeEndpoint,
                         modelId = fineTuneManager.selectedAdapterModelId()
                             ?: "huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated",
                         userPrompt = fullPrompt,
                         apiKey = secretsVaultManager.getSecret("OPENAI_API_KEY")
                     ).collect { event ->
                         when (event) {
-                            is AiStreamEvent.Token -> workerView.appendStreamToken(event.text)
+                            is AiStreamEvent.Token -> workerView.appendStreamToken(event.delta)
                             is AiStreamEvent.Completed -> {
                                 workerView.setModelStatus("$modelId • Ready")
                                 workerView.finishAssistantStream(mode, scope)

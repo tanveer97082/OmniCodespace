@@ -284,6 +284,12 @@ class FloatingWindowManager(
         removeDockPill(window)
     }
 
+    fun closeWindow(window: ManagedWindow) {
+        removeDockPill(window)
+        rootContainer.removeView(window.frameView)
+        windows.remove(window.id)
+    }
+
     fun focusWindow(target: ManagedWindow) {
         target.frameView.bringToFront()
         windows.values.forEach { win ->

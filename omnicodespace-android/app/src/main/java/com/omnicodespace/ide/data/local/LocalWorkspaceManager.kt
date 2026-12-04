@@ -38,7 +38,7 @@ class LocalWorkspaceManager @Inject constructor(
 
                 fun main() {
                     val mode = "Local-First"
-                    println("OmniCodespace initialized in $mode mode")
+                    println("OmniCodespace initialized in ${'$'}mode mode")
                 }
                 """.trimIndent()
             )
