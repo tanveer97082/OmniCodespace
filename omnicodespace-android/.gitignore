@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+.gradle/
+.kotlin/
+local.properties
+.idea/
+*.iml

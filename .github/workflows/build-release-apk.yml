@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: omnicodespace-android
+        working-directory: ./omnicodespace-android
 
     steps:
       - name: Checkout repository
@@ -40,6 +40,9 @@ jobs:
 
       - name: Generate and enable Gradle wrapper
         run: |
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f gradle/wrapper/gradle-wrapper.properties
           gradle wrapper --gradle-version 8.10.2 --distribution-type bin
           chmod +x ./gradlew
           test -f gradle/wrapper/gradle-wrapper.jar
