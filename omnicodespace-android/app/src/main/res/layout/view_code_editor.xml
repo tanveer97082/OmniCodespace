@@ -246,7 +246,6 @@
                 android:paddingEnd="24dp"
                 android:paddingBottom="48dp"
                 android:scrollHorizontally="true"
-                android:showSoftInputOnFocus="false"
                 android:textColor="@color/syntax_default"
                 android:textSize="13sp" />
         </HorizontalScrollView>
