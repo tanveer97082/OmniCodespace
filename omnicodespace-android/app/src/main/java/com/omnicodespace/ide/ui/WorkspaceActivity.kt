@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -62,6 +63,7 @@ import com.omnicodespace.ide.R
 import com.omnicodespace.ide.data.agents.AgentSwarmOrchestrator
 import com.omnicodespace.ide.data.ai.AiChatStreamClient
 import com.omnicodespace.ide.data.ai.AiStreamEvent
+import com.omnicodespace.ide.data.ai.AiUsageStats
 import com.omnicodespace.ide.data.ai.ExtractedCodeBlock
 import com.omnicodespace.ide.data.ai.KaggleApiManager
 import com.omnicodespace.ide.data.ai.FineTuneManager
@@ -77,6 +79,9 @@ import com.omnicodespace.ide.data.build.WorkflowValidationManager
 import com.omnicodespace.ide.data.git.GitSyncEngine
 import com.omnicodespace.ide.data.supabase.WorkspaceSyncRepository
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
+import com.omnicodespace.ide.data.local.AiMessageEntity
+import com.omnicodespace.ide.data.local.AiSessionDao
+import com.omnicodespace.ide.data.local.AiSessionEntity
 import com.omnicodespace.ide.data.local.ToolchainDao
 import com.omnicodespace.ide.data.lsp.LspDiagnosticManager
 import com.omnicodespace.ide.data.mcp.CustomAgentSkill
@@ -91,6 +96,9 @@ import com.omnicodespace.ide.server.WebIdeHostService
 import com.omnicodespace.ide.terminal.TerminalForegroundService
 import com.omnicodespace.ide.ui.agents.AgentStepAdapter
 import com.omnicodespace.ide.ui.ai.AiContextScope
+import com.omnicodespace.ide.ui.ai.AiConversationEntry
+import com.omnicodespace.ide.ui.ai.AiPermissionMode
+import com.omnicodespace.ide.ui.ai.AiReasoningMode
 import com.omnicodespace.ide.ui.ai.FloatingAiMode
 import com.omnicodespace.ide.ui.ai.FloatingAiWorkerView
 import com.omnicodespace.ide.ui.auth.AuthUiState
@@ -112,12 +120,19 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Calendar
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -127,6 +142,13 @@ import javax.inject.Inject
  */
 @AndroidEntryPoint
 class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
+
+    private data class AiTerminalExecution(
+        val approved: Boolean,
+        val output: String = "",
+        val exitCode: Int? = null,
+        val status: String? = null
+    )
 
     private val authViewModel: AuthViewModel by viewModels()
     private val workspaceViewModel: WorkspaceViewModel by viewModels()
@@ -151,6 +173,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     @Inject lateinit var workflowValidationManager: WorkflowValidationManager
     @Inject lateinit var workspaceSyncRepository: WorkspaceSyncRepository
     @Inject lateinit var appUpdateManager: AppUpdateManager
+    @Inject lateinit var aiSessionDao: AiSessionDao
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var windowManager: FloatingWindowManager
@@ -171,6 +194,15 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private var pendingAiTerminalResolver: ((Boolean) -> Unit)? = null
     private var outputBodyView: TextView? = null
     private var latestShadowReport: ShadowStageReport? = null
+    private var pendingAiShadowReport: ShadowStageReport? = null
+    private val pendingAiProposedFiles = linkedMapOf<String, String>()
+    private val pendingAiOriginalFiles = linkedMapOf<String, String>()
+    private var pendingAiChangesAccepted = false
+    private var activeAiSessionId: String? = null
+    private var activeAiSessionTitle = "New Session"
+    private var activeAiTelemetryJob: Job? = null
+    private var activeAiRequestJob: Job? = null
+    private val aiSessionMutex = Mutex()
     private var latestBuildArtifact: File? = null
     private var savePickerDirectory: File? = null
     private var pendingExternalSaveName: String? = null
@@ -2313,6 +2345,10 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     }
 
     private fun openFloatingAiWorkerWindow(): FloatingWindowManager.ManagedWindow {
+        windowManager.findWindow("win_floating_ai_worker")?.let { existing ->
+            windowManager.focusWindow(existing)
+            return existing
+        }
         val workerView = FloatingAiWorkerView(this)
         floatingAiWorkerView = workerView
         var managedWindowRef: FloatingWindowManager.ManagedWindow? = null
@@ -2360,61 +2396,13 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 openFineTuneManager()
             }
 
-            override fun onSendMessage(mode: FloatingAiMode, scope: AiContextScope, prompt: String) {
-                val activeTab = editorViewModel.state.value.activeTab
-                workerView.setScopeInfo(
-                    if (scope == AiContextScope.WHOLE_REPO) "Whole Repo"
-                    else (activeTab?.fileName ?: "No file")
-                )
-                val contextText = when (scope) {
-                    AiContextScope.WHOLE_REPO ->
-                    "Workspace root: ${localWorkspaceManager.localWorkspaceRoot.name}"
-                    AiContextScope.TERMINAL ->
-                        "Terminal context: current interactive shell and recent visible output."
-                    AiContextScope.CURRENT_FILE ->
-                        activeTab?.let {
-                        "Active file: ${it.fileName}\n```\n${it.content.take(4000)}\n```"
-                    }.orEmpty()
-                }
-                val fullPrompt = "${mode.systemInstruction}\n\n$contextText\n\nUSER REQUEST:\n$prompt"
-
-                if (activeEndpoint.isBlank()) {
-                    workerView.appendAssistantMessage(
-                        mode = mode,
-                        scope = scope,
-                        markdown = "Configure OPENAI_COMPATIBLE_URL in Encrypted Secrets Vault or start Kaggle GPU/TPU Bridge for live streaming.\n\n```kotlin\n// [$modelId · ${mode.label} · ${scope.label}] Ready for: $prompt\nfun generatedHandler() = println(\"Ready\")\n```"
-                    )
-                    return
-                }
-
-                workerView.setModelStatus("$modelId • Streaming...")
-                workerView.beginAssistantStream(mode, scope)
-                lifecycleScope.launch {
-                    aiChatStreamClient.streamChatCompletion(
-                        baseEndpointUrl = activeEndpoint,
-                        modelId = fineTuneManager.selectedAdapterModelId()
-                            ?: "huihui-ai/Qwen2.5-Coder-32B-Instruct-abliterated",
-                        userPrompt = fullPrompt,
-                        apiKey = secretsVaultManager.getSecret("OPENAI_API_KEY")
-                    ).collect { event ->
-                        when (event) {
-                            is AiStreamEvent.Token -> workerView.appendStreamToken(event.delta)
-                            is AiStreamEvent.Completed -> {
-                                workerView.setModelStatus("$modelId • Ready")
-                                workerView.finishAssistantStream(mode, scope)
-                                if (mode == FloatingAiMode.AUTO_RUN) {
-                                    val cmd = event.codeBlocks.firstOrNull()?.code?.trim().orEmpty()
-                                    if (cmd.isNotBlank()) onRunCodeInTerminal(cmd)
-                                }
-                            }
-                            is AiStreamEvent.Error -> {
-                                workerView.setModelStatus("$modelId • Error")
-                                workerView.finishAssistantStream(mode, scope)
-                                workerView.appendAssistantMessage(mode, scope, "[Error] ${event.message}")
-                            }
-                        }
-                    }
-                }
+            override fun onSendMessage(
+                mode: FloatingAiMode,
+                scope: AiContextScope,
+                prompt: String,
+                reasoningMode: AiReasoningMode
+            ) {
+                startAiRequest(workerView, activeEndpoint, modelId, mode, scope, prompt, reasoningMode)
             }
 
             override fun onApplyCodeToEditor(code: String) {
@@ -2443,6 +2431,26 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 if (cmd.isBlank()) return
                 requestAiTerminalCommand(cmd, workerView)
             }
+
+            override fun onOpenSessions() {
+                openAiSessionsDialog(workerView)
+            }
+
+            override fun onPermissionModeChanged(autoApprove: Boolean) {
+                allowAiTerminalCommandsForSession = autoApprove
+            }
+
+            override fun onKeepAgentChanges() {
+                keepPendingAiChanges(workerView)
+            }
+
+            override fun onUndoAgentChanges() {
+                undoPendingAiChanges(workerView)
+            }
+
+            override fun onInspectAgentChanges() {
+                pendingAiShadowReport?.let(::openShadowDiffFloatingWindow)
+            }
         }
 
         managedWindowRef = windowManager.openOrFocusWindow(
@@ -2454,6 +2462,530 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             showWindowTitleBar = false
         )
         return managedWindowRef!!
+    }
+
+    private fun startAiRequest(
+        workerView: FloatingAiWorkerView,
+        endpoint: String,
+        modelId: String,
+        mode: FloatingAiMode,
+        scope: AiContextScope,
+        prompt: String,
+        reasoningMode: AiReasoningMode
+    ) {
+        workerView.cancelAssistantStream()
+        activeAiRequestJob?.cancel()
+        activeAiTelemetryJob?.cancel()
+        activeAiRequestJob = lifecycleScope.launch {
+            val sessionId = ensureAiSession(workerView, prompt, reasoningMode)
+            aiSessionDao.getSession(sessionId)?.let { session ->
+                val title = if (session.title == "New Session") {
+                    prompt.trim().replace(Regex("\\s+"), " ").take(48).ifBlank { session.title }
+                } else session.title
+                aiSessionDao.upsertSession(
+                    session.copy(title = title, reasoningMode = reasoningMode.wireValue)
+                )
+                if (title != session.title) {
+                    activeAiSessionTitle = title
+                    workerView.setSession(sessionId, title)
+                }
+            }
+            aiSessionDao.insertMessage(
+                AiMessageEntity(sessionId = sessionId, role = "user", content = prompt)
+            )
+            aiSessionDao.touchSession(sessionId, System.currentTimeMillis())
+            if (endpoint.isBlank()) {
+                val error = "Configure an OpenAI-compatible endpoint or connect the Kaggle bridge before sending requests."
+                workerView.appendAssistantMessage(mode, scope, "[Error] $error")
+                aiSessionDao.insertMessage(
+                    AiMessageEntity(sessionId = sessionId, role = "assistant", content = "[Error] $error")
+                )
+                return@launch
+            }
+
+            val activeTab = editorViewModel.state.value.activeTab
+            workerView.setScopeInfo(
+                if (scope == AiContextScope.WHOLE_REPO) "Whole Repo"
+                else activeTab?.fileName ?: "No file"
+            )
+            val contextText = when (scope) {
+                AiContextScope.WHOLE_REPO -> {
+                    val root = localWorkspaceManager.localWorkspaceRoot
+                    "Workspace root: ${root.name}\nFiles:\n" +
+                        withContext(Dispatchers.IO) {
+                            root.walkTopDown()
+                                .maxDepth(5)
+                                .filter { it.isFile && !it.path.contains("/.git/") && !it.path.contains("/build/") }
+                                .take(100)
+                                .joinToString("\n") { it.relativeTo(root).invariantSeparatorsPath }
+                        }
+                }
+                AiContextScope.TERMINAL ->
+                    "Terminal context: current interactive shell and recent visible output."
+                AiContextScope.CURRENT_FILE -> activeTab?.let {
+                    "Active file: ${it.fileName}\n```\n${it.content.take(6000)}\n```"
+                }.orEmpty()
+            }
+            val basePrompt = "${mode.systemInstruction}\n\n$contextText\n\nUSER REQUEST:\n$prompt"
+            workerView.setModelStatus("$modelId • Streaming...")
+            workerView.beginAssistantStream(mode, scope)
+
+            val requestStartedAt = SystemClock.elapsedRealtime()
+            val telemetryJob = launch {
+                while (isActive) {
+                    delay(1_000)
+                    workerView.updateElapsedTelemetry(SystemClock.elapsedRealtime() - requestStartedAt)
+                }
+            }
+            activeAiTelemetryJob = telemetryJob
+
+            val toolResults = mutableListOf<String>()
+            var finalUsage = AiUsageStats()
+            var totalPromptTokens = 0
+            var totalCompletionTokens = 0
+            var finalText = ""
+            var streamError: String? = null
+            var finished = false
+            try {
+                for (round in 0..3) {
+                    var roundToolCount = 0
+                    val roundText = StringBuilder()
+                    var roundUsage = AiUsageStats()
+                    aiChatStreamClient.streamChatCompletion(
+                        baseEndpointUrl = endpoint,
+                        modelId = fineTuneManager.selectedAdapterModelId() ?: modelId,
+                        userPrompt = if (toolResults.isEmpty()) basePrompt else {
+                            "$basePrompt\n\nTool results:\n${toolResults.joinToString("\n\n")}\n\nContinue the task using these results. If another tool is needed, request it using the tool format."
+                        },
+                        activeFilePath = activeTab?.filePath.takeIf { scope == AiContextScope.CURRENT_FILE },
+                        activeFileContent = activeTab?.content.takeIf { scope == AiContextScope.CURRENT_FILE },
+                        apiKey = secretsVaultManager.getSecret("OPENAI_API_KEY"),
+                        reasoningMode = reasoningMode.wireValue
+                    ).collect { event ->
+                        when (event) {
+                            is AiStreamEvent.Token -> {
+                                roundText.append(event.delta)
+                                workerView.appendStreamToken(event.delta)
+                            }
+                            is AiStreamEvent.ThoughtStarted ->
+                                workerView.onThoughtStarted(event.eventId + round * 1_000_000L)
+                            is AiStreamEvent.ThoughtCompleted ->
+                                workerView.onThoughtCompleted(
+                                    event.eventId + round * 1_000_000L,
+                                    event.elapsedMs
+                                )
+                            is AiStreamEvent.Telemetry -> {
+                                roundUsage = event.usage
+                                finalUsage = event.usage
+                                workerView.updateTelemetry(event.usage)
+                            }
+                            is AiStreamEvent.ToolCall -> {
+                                roundToolCount++
+                                val timelineId = event.eventId + round * 1_000_000L
+                                workerView.addToolCall(timelineId, event.name, event.argumentsJson)
+                                val result = try {
+                                    executeAgentTool(workerView, timelineId, event.name, event.argumentsJson)
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    val detail = error.localizedMessage ?: "Tool execution failed"
+                                    workerView.updateToolStep(
+                                        timelineId,
+                                        "Tool failed: ${event.name}",
+                                        detail
+                                    )
+                                    "Tool failed: $detail"
+                                }
+                                toolResults += result
+                            }
+                            is AiStreamEvent.Completed -> {
+                                roundUsage = event.usage
+                                finalUsage = event.usage
+                            }
+                            is AiStreamEvent.Error -> streamError = event.message
+                        }
+                    }
+                    totalPromptTokens += roundUsage.promptTokens
+                    totalCompletionTokens += roundUsage.completionTokens
+                    finalUsage = roundUsage.copy(
+                        promptTokens = totalPromptTokens,
+                        completionTokens = totalCompletionTokens
+                    )
+                    if (streamError != null || roundToolCount == 0) {
+                        finalText = roundText.toString()
+                        finished = true
+                        break
+                    }
+                    if (round == 3) {
+                        workerView.addTimelineInfo("Tool limit reached", "Stopped after four tool rounds.")
+                        finished = true
+                    }
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                streamError = error.localizedMessage ?: "AI request failed"
+            } finally {
+                telemetryJob.cancel()
+                if (activeAiTelemetryJob === telemetryJob) activeAiTelemetryJob = null
+            }
+
+            val totalElapsedMs = maxOf(
+                finalUsage.elapsedMs,
+                SystemClock.elapsedRealtime() - requestStartedAt
+            )
+            finalUsage = finalUsage.copy(
+                elapsedMs = totalElapsedMs,
+                tokensPerSecond = if (totalElapsedMs > 0) {
+                    totalCompletionTokens * 1000.0 / totalElapsedMs
+                } else finalUsage.tokensPerSecond
+            )
+            workerView.updateTelemetry(finalUsage)
+            workerView.finishAssistantStream(mode, scope)
+            workerView.setModelStatus(if (streamError == null) "$modelId • Ready" else "$modelId • Error")
+            if (streamError != null) {
+                workerView.appendAssistantMessage(mode, scope, "[Error] $streamError")
+                finalText = "[Error] $streamError"
+            } else if (!finished) {
+                workerView.addTimelineInfo("Agent stopped", "The response stream ended before completion.")
+            }
+            if (finalText.isNotBlank()) {
+                aiSessionDao.insertMessage(
+                    AiMessageEntity(
+                        sessionId = sessionId,
+                        role = "assistant",
+                        content = finalText,
+                        elapsedMs = finalUsage.elapsedMs,
+                        promptTokens = finalUsage.promptTokens,
+                        completionTokens = finalUsage.completionTokens,
+                        tokensPerSecond = finalUsage.tokensPerSecond
+                    )
+                )
+            }
+            aiSessionDao.touchSession(sessionId, System.currentTimeMillis())
+        }
+    }
+
+    private suspend fun ensureAiSession(
+        workerView: FloatingAiWorkerView,
+        prompt: String,
+        reasoningMode: AiReasoningMode
+    ): String = aiSessionMutex.withLock {
+        activeAiSessionId?.let { return@withLock it }
+        val now = System.currentTimeMillis()
+        val id = UUID.randomUUID().toString()
+        val title = prompt.trim().replace(Regex("\\s+"), " ").take(48).ifBlank { "New Session" }
+        aiSessionDao.upsertSession(
+            AiSessionEntity(
+                id = id,
+                title = title,
+                createdAt = now,
+                updatedAt = now,
+                reasoningMode = reasoningMode.wireValue
+            )
+        )
+        activeAiSessionId = id
+        activeAiSessionTitle = title
+        workerView.setSession(id, title)
+        id
+    }
+
+    private fun openAiSessionsDialog(workerView: FloatingAiWorkerView) {
+        AlertDialog.Builder(this)
+            .setTitle("AI Sessions")
+            .setItems(arrayOf("New Session", "Today", "Archived")) { _, selection ->
+                when (selection) {
+                    0 -> lifecycleScope.launch {
+                        activeAiRequestJob?.cancel()
+                        activeAiTelemetryJob?.cancel()
+                        activeAiSessionId = null
+                        activeAiSessionTitle = "New Session"
+                        workerView.showHistory(emptyList())
+                        ensureAiSession(workerView, "", workerView.reasoningMode)
+                        showPendingAiChangeSummary(workerView)
+                    }
+                    1 -> showAiSessionList(workerView, archived = false)
+                    2 -> showAiSessionList(workerView, archived = true)
+                }
+            }
+            .show()
+    }
+
+    private fun showAiSessionList(workerView: FloatingAiWorkerView, archived: Boolean) {
+        lifecycleScope.launch {
+            val sessions = aiSessionDao.getSessions(archived).let { list ->
+                if (archived) list else {
+                    val startOfToday = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, 0)
+                        set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                    list.filter { it.createdAt >= startOfToday }
+                }
+            }
+            val label = if (archived) "Archived Sessions" else "Today"
+            if (sessions.isEmpty()) {
+                Toast.makeText(this@WorkspaceActivity, "No ${label.lowercase()} sessions", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            AlertDialog.Builder(this@WorkspaceActivity)
+                .setTitle(label)
+                .setItems(sessions.map { it.title }.toTypedArray()) { _, index ->
+                    val session = sessions[index]
+                    lifecycleScope.launch {
+                        activeAiRequestJob?.cancel()
+                        activeAiTelemetryJob?.cancel()
+                        if (session.isArchived) aiSessionDao.setArchived(session.id, false)
+                        val messages = aiSessionDao.getMessages(session.id)
+                        activeAiSessionId = session.id
+                        activeAiSessionTitle = session.title
+                        workerView.setSession(session.id, session.title)
+                        workerView.setReasoningMode(
+                            if (session.reasoningMode.equals("DEEP", true)) AiReasoningMode.DEEP
+                            else AiReasoningMode.FAST
+                        )
+                        workerView.setPermissionMode(
+                            if (allowAiTerminalCommandsForSession) AiPermissionMode.AUTO_APPROVE
+                            else AiPermissionMode.MANUAL
+                        )
+                        workerView.showHistory(messages.map {
+                            AiConversationEntry(
+                                role = it.role,
+                                content = it.content,
+                                createdAt = it.createdAt,
+                                elapsedMs = it.elapsedMs,
+                                promptTokens = it.promptTokens,
+                                completionTokens = it.completionTokens,
+                                tokensPerSecond = it.tokensPerSecond
+                            )
+                        })
+                        showPendingAiChangeSummary(workerView)
+                    }
+                }
+                .setNeutralButton(if (archived) "Today" else "Archive Active") { _, _ ->
+                    lifecycleScope.launch {
+                        val activeId = activeAiSessionId
+                        if (!archived && activeId != null) {
+                            aiSessionDao.setArchived(activeId, true)
+                            activeAiSessionId = null
+                            activeAiSessionTitle = "New Session"
+                        }
+                    }
+                }
+                .show()
+        }
+    }
+
+    private suspend fun executeAgentTool(
+        workerView: FloatingAiWorkerView,
+        eventId: Long,
+        name: String,
+        argumentsJson: String
+    ): String {
+        val args = org.json.JSONObject(argumentsJson)
+        val result = when (name) {
+            "read_file" -> withContext(Dispatchers.IO) {
+                val file = resolveAiWorkspaceFile(args.getString("path"))
+                require(file.isFile) { "Requested path is not a file." }
+                "read_file ${args.getString("path")}:\n${file.readText().take(64_000)}"
+            }
+            "search_code" -> searchWorkspace(args.getString("query"))
+            "edit_file" -> {
+                val relPath = args.getString("path").replace("\\", "/").trimStart('/')
+                val proposed = args.getString("content")
+                val original = withContext(Dispatchers.IO) {
+                    val file = resolveAiWorkspaceFile(relPath)
+                    if (file.exists() && !file.isFile) error("Edit target is not a file.")
+                    if (relPath in pendingAiOriginalFiles) pendingAiOriginalFiles.getValue(relPath)
+                    else if (file.isFile) file.readText() else ""
+                }
+                pendingAiOriginalFiles.putIfAbsent(relPath, original)
+                pendingAiProposedFiles[relPath] = proposed
+                val report = shadowWorkspaceManager.stagePatchesInShadow(
+                    localWorkspaceManager.localWorkspaceRoot,
+                    pendingAiProposedFiles.toMap(),
+                    pendingAiOriginalFiles.toMap()
+                )
+                pendingAiShadowReport = report
+                val additions = report.patches.sumOf { patch ->
+                    patch.unifiedDiff.lineSequence().count { it.startsWith("+ ") }
+                }
+                val deletions = report.patches.sumOf { patch ->
+                    patch.unifiedDiff.lineSequence().count { it.startsWith("- ") }
+                }
+                workerView.updateToolStep(
+                    eventId,
+                    "✏️ Edited $relPath  +$additions -$deletions",
+                    "Staged for review. Not applied to the workspace yet.",
+                    additions,
+                    deletions
+                )
+                showPendingAiChangeSummary(workerView)
+                "Staged edit for $relPath. The user must Keep the reviewed changes before they are applied."
+            }
+            "run_terminal" -> {
+                val command = args.getString("command").trim()
+                require(command.isNotBlank()) { "Terminal command cannot be empty." }
+                val execution = awaitAiTerminalExecution(command, workerView)
+                if (execution.approved && execution.exitCode != null && execution.exitCode >= 0) {
+                    workerView.updateToolStep(
+                        eventId,
+                        ">_ Ran $command · exit ${execution.exitCode}",
+                        execution.output.ifBlank { "(no terminal output)" }
+                    )
+                    "Terminal command exited with code ${execution.exitCode}.\nOutput:\n${execution.output.ifBlank { "(no output)" }}"
+                } else if (execution.approved) {
+                    workerView.updateToolStep(
+                        eventId,
+                        ">_ Ran $command · ${execution.status}",
+                        execution.output.ifBlank { execution.status.orEmpty() }
+                    )
+                    "Terminal command status: ${execution.status}.\nOutput:\n${execution.output}"
+                } else {
+                    workerView.updateToolStep(eventId, ">_ Denied $command", "The user denied this command.")
+                    "Terminal command denied by the user."
+                }
+            }
+            else -> error("Unsupported agent tool: $name")
+        }
+        if (name != "edit_file" && name != "run_terminal") {
+            workerView.updateToolStep(eventId, toolTimelineTitle(name, args), result)
+        }
+        return result
+    }
+
+    private fun showPendingAiChangeSummary(workerView: FloatingAiWorkerView) {
+        val report = pendingAiShadowReport ?: run {
+            workerView.hideChangeSummary()
+            return
+        }
+        val additions = report.patches.sumOf { patch ->
+            patch.unifiedDiff.lineSequence().count { it.startsWith("+ ") }
+        }
+        val deletions = report.patches.sumOf { patch ->
+            patch.unifiedDiff.lineSequence().count { it.startsWith("- ") }
+        }
+        workerView.showChangeSummary(
+            fileCount = report.patches.size,
+            additions = additions,
+            deletions = deletions,
+            onKeep = { keepPendingAiChanges(workerView) },
+            onUndo = { undoPendingAiChanges(workerView) },
+            onInspect = { openShadowDiffFloatingWindow(report) }
+        )
+    }
+
+    private fun toolTimelineTitle(name: String, args: org.json.JSONObject): String = when (name) {
+        "read_file" -> "📄 Read ${File(args.optString("path")).name}"
+        "search_code" -> "🔍 Searched for \"${args.optString("query").take(70)}\""
+        else -> name
+    }
+
+    private fun resolveAiWorkspaceFile(relativePath: String): File {
+        val root = localWorkspaceManager.localWorkspaceRoot.canonicalFile
+        require(relativePath.isNotBlank() && !File(relativePath).isAbsolute) { "Invalid workspace path." }
+        val candidate = File(root, relativePath).canonicalFile
+        require(candidate.path.startsWith(root.path + File.separator)) { "Path escapes the workspace." }
+        return candidate
+    }
+
+    private suspend fun searchWorkspace(query: String): String = withContext(Dispatchers.IO) {
+        require(query.isNotBlank()) { "Search query cannot be empty." }
+        val root = localWorkspaceManager.localWorkspaceRoot.canonicalFile
+        val matches = mutableListOf<String>()
+        val readErrors = mutableListOf<String>()
+        var scanned = 0
+        root.walkTopDown()
+            .onEnter { dir ->
+                dir == root || dir.name !in setOf(".git", ".omni_shadow", "build", "node_modules", ".gradle")
+            }
+            .filter { it.isFile }
+            .take(500)
+            .forEach { file ->
+                scanned++
+                if (file.length() > 512_000L) return@forEach
+                if (!file.canonicalPath.startsWith(root.path + File.separator)) return@forEach
+                val content = try {
+                    file.readText()
+                } catch (error: IOException) {
+                    readErrors += "Could not read ${file.relativeTo(root).invariantSeparatorsPath}: ${error.localizedMessage ?: "I/O error"}"
+                    return@forEach
+                }
+                if ('\u0000' in content) return@forEach
+                content.lineSequence().forEachIndexed { index, line ->
+                    if (line.contains(query, ignoreCase = true) && matches.size < 40) {
+                        matches += "${file.relativeTo(root).invariantSeparatorsPath}:${index + 1}: ${line.take(240)}"
+                    }
+                }
+            }
+        "Searched $scanned files for \"$query\"; ${matches.size} matches:\n" +
+            matches.joinToString("\n").ifBlank { "(no matches)" } +
+            if (readErrors.isEmpty()) "" else "\n\nRead errors:\n${readErrors.take(20).joinToString("\n")}"
+    }
+
+    private fun keepPendingAiChanges(workerView: FloatingAiWorkerView) {
+        val report = pendingAiShadowReport ?: return
+        lifecycleScope.launch {
+            val count = try {
+                shadowWorkspaceManager.acceptAll(localWorkspaceManager.localWorkspaceRoot, report.patches)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Toast.makeText(
+                    this@WorkspaceActivity,
+                    "Could not keep changes: ${error.localizedMessage}",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            pendingAiShadowReport = null
+            pendingAiProposedFiles.clear()
+            pendingAiOriginalFiles.clear()
+            workerView.hideChangeSummary()
+            workspaceViewModel.refreshTree()
+            try {
+                codebaseIndexer.indexWorkspace(localWorkspaceManager.localWorkspaceRoot)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Toast.makeText(
+                    this@WorkspaceActivity,
+                    "Changes were kept, but the workspace index could not refresh: ${error.localizedMessage}",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            Toast.makeText(this@WorkspaceActivity, "Kept $count reviewed file change(s)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun undoPendingAiChanges(workerView: FloatingAiWorkerView) {
+        val stageDir = pendingAiShadowReport?.shadowDir
+        pendingAiShadowReport = null
+        pendingAiProposedFiles.clear()
+        pendingAiOriginalFiles.clear()
+        workerView.hideChangeSummary()
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                if (stageDir?.exists() == true && !stageDir.deleteRecursively()) {
+                    error("Could not remove staged AI files from ${stageDir.path}")
+                }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@WorkspaceActivity, "Discarded staged AI changes", Toast.LENGTH_SHORT).show()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        this@WorkspaceActivity,
+                        "Could not clean staged AI changes: ${error.localizedMessage}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     private fun requestAiTerminalCommand(
@@ -2504,12 +3036,48 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         }
     }
 
-    private suspend fun awaitAiTerminalCommand(command: String): Boolean {
+    private suspend fun awaitAiTerminalCommand(
+        command: String,
+        requestingWorker: FloatingAiWorkerView? = null
+    ): Boolean {
         val decision = CompletableDeferred<Boolean>()
-        requestAiTerminalCommand(command, null) { approved ->
+        requestAiTerminalCommand(command, requestingWorker) { approved ->
             if (!decision.isCompleted) decision.complete(approved)
         }
         return decision.await()
+    }
+
+    private suspend fun awaitAiTerminalExecution(
+        command: String,
+        requestingWorker: FloatingAiWorkerView
+    ): AiTerminalExecution {
+        if (!awaitAiTerminalCommand(command, requestingWorker)) return AiTerminalExecution(approved = false)
+        val terminalWindow = openTerminalFloatingWindow()
+        isTerminalVisible = true
+        updateEditorSymbolBarVisibility()
+        windowManager.focusWindow(terminalWindow)
+
+        val result = CompletableDeferred<NativeTerminalView.CommandResult>()
+        val started = terminalView?.runCommandAndCapture(command) {
+            if (!result.isCompleted) result.complete(it)
+        } == true
+        if (!started) {
+            return AiTerminalExecution(
+                approved = true,
+                status = "could not start capture; another command may still be running"
+            )
+        }
+        val completed = withTimeoutOrNull(120_000L) { result.await() }
+        if (completed == null) {
+            terminalView?.cancelCommandCapture()
+            return AiTerminalExecution(approved = true, status = "timed out after 120 seconds")
+        }
+        return AiTerminalExecution(
+            approved = true,
+            output = completed.output,
+            exitCode = completed.exitCode,
+            status = if (completed.exitCode == -1) "exit status unavailable" else null
+        )
     }
 
     private fun runApprovedAiTerminalCommand(command: String) {

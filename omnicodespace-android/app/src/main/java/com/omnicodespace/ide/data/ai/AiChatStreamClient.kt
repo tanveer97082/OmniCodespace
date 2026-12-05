@@ -9,15 +9,35 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed interface AiStreamEvent {
     data class Token(val delta: String) : AiStreamEvent
-    data class Completed(val fullText: String, val codeBlocks: List<ExtractedCodeBlock>) : AiStreamEvent
+    data class ThoughtStarted(val eventId: Long) : AiStreamEvent
+    data class ThoughtCompleted(val eventId: Long, val elapsedMs: Long) : AiStreamEvent
+    data class ToolCall(
+        val eventId: Long,
+        val name: String,
+        val argumentsJson: String
+    ) : AiStreamEvent
+    data class Telemetry(val usage: AiUsageStats) : AiStreamEvent
+    data class Completed(
+        val fullText: String,
+        val codeBlocks: List<ExtractedCodeBlock>,
+        val usage: AiUsageStats = AiUsageStats()
+    ) : AiStreamEvent
     data class Error(val message: String) : AiStreamEvent
 }
+
+data class AiUsageStats(
+    val elapsedMs: Long = 0L,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val tokensPerSecond: Double = 0.0
+)
 
 data class ExtractedCodeBlock(
     val language: String,
@@ -41,7 +61,8 @@ class AiChatStreamClient @Inject constructor(
         userPrompt: String,
         activeFilePath: String? = null,
         activeFileContent: String? = null,
-        apiKey: String? = null
+        apiKey: String? = null,
+        reasoningMode: String = "FAST"
     ): Flow<AiStreamEvent> = flow {
         val cleanBase = baseEndpointUrl.trim().trimEnd('/')
         val url = if (cleanBase.endsWith("/chat/completions")) {
@@ -57,7 +78,19 @@ class AiChatStreamClient @Inject constructor(
                 put("role", "system")
                 put(
                     "content",
-                    "You are OmniCodespace's senior software engineering assistant. Respond with concise, complete, production-ready code blocks."
+                    buildString {
+                        append("You are OmniCodespace's senior software engineering agent. ")
+                        append("Return concise, complete, production-ready results. ")
+                        append("If a workspace tool is needed, emit exactly one <tool_call>{\"name\":\"read_file|edit_file|search_code|run_terminal\",\"arguments\":{...}}</tool_call> event. ")
+                        append("Use read_file arguments {\"path\":\"relative/path\"}, search_code {\"query\":\"text\"}, ")
+                        append("edit_file {\"path\":\"relative/path\",\"content\":\"complete file content\"}, ")
+                        append("and run_terminal {\"command\":\"command\"}. Never claim a tool ran before a result is returned. ")
+                        if (reasoningMode.equals("DEEP", ignoreCase = true)) {
+                            append("Use deep internal reasoning for difficult tasks, but do not reveal private chain-of-thought; provide a brief conclusion.")
+                        } else {
+                            append("Prefer fast, direct solutions and brief explanations.")
+                        }
+                    }
                 )
             })
             if (!activeFilePath.isNullOrBlank() && !activeFileContent.isNullOrBlank()) {
@@ -78,6 +111,8 @@ class AiChatStreamClient @Inject constructor(
             put("stream", true)
             put("temperature", 0.2)
             put("max_tokens", 2048)
+            put("reasoning_effort", if (reasoningMode.equals("DEEP", ignoreCase = true)) "high" else "low")
+            put("omni_reasoning_mode", reasoningMode.uppercase())
         }.toString()
 
         val reqBuilder = Request.Builder()
@@ -90,6 +125,8 @@ class AiChatStreamClient @Inject constructor(
         }
 
         val fullBuffer = StringBuilder()
+        var usage = AiUsageStats()
+        var eventId = 0L
         try {
             httpClient.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -108,22 +145,65 @@ class AiChatStreamClient @Inject constructor(
                     if (data == "[DONE]") break
                     if (data.isEmpty()) continue
 
-                    runCatching {
-                        val obj = JSONObject(data)
-                        val choices = obj.optJSONArray("choices") ?: return@runCatching
-                        if (choices.length() > 0) {
-                            val deltaObj = choices.getJSONObject(0).optJSONObject("delta")
-                            val token = deltaObj?.optString("content", "").orEmpty()
-                            if (token.isNotEmpty()) {
-                                fullBuffer.append(token)
-                                emit(AiStreamEvent.Token(token))
+                    val obj = try {
+                        JSONObject(data)
+                    } catch (_: JSONException) {
+                        continue
+                    }
+                    val event = obj.optJSONObject("omni_event")
+                    if (event != null) {
+                        when (event.optString("type")) {
+                            "thought_start" -> {
+                                eventId = event.optLong("id", eventId + 1)
+                                emit(AiStreamEvent.ThoughtStarted(eventId))
                             }
+                            "thought_complete" -> {
+                                val id = event.optLong("id", eventId)
+                                emit(AiStreamEvent.ThoughtCompleted(id, event.optLong("elapsed_ms")))
+                            }
+                            "tool_call" -> {
+                                emit(
+                                    AiStreamEvent.ToolCall(
+                                        eventId = event.optLong("id", eventId + 1).also { eventId = it },
+                                        name = event.optString("name"),
+                                        argumentsJson = event.optJSONObject("arguments")?.toString().orEmpty()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val telemetry = obj.optJSONObject("omni_telemetry")
+                    if (telemetry != null) {
+                        usage = AiUsageStats(
+                            elapsedMs = telemetry.optLong("elapsed_ms"),
+                            promptTokens = telemetry.optInt("prompt_tokens"),
+                            completionTokens = telemetry.optInt("completion_tokens"),
+                            tokensPerSecond = telemetry.optDouble("tokens_per_second")
+                        )
+                        emit(AiStreamEvent.Telemetry(usage))
+                    }
+                    val responseUsage = obj.optJSONObject("usage")
+                    if (responseUsage != null) {
+                        usage = usage.copy(
+                            promptTokens = responseUsage.optInt("prompt_tokens", usage.promptTokens),
+                            completionTokens = responseUsage.optInt("completion_tokens", usage.completionTokens)
+                        )
+                    }
+                    val choices = obj.optJSONArray("choices") ?: continue
+                    if (choices.length() > 0) {
+                        val deltaObj = choices.optJSONObject(0)?.optJSONObject("delta")
+                        val token = deltaObj?.optString("content", "").orEmpty()
+                        if (token.isNotEmpty()) {
+                            fullBuffer.append(token)
+                            emit(AiStreamEvent.Token(token))
                         }
                     }
                 }
             }
             val complete = fullBuffer.toString()
-            emit(AiStreamEvent.Completed(complete, extractCodeBlocks(complete)))
+            emit(AiStreamEvent.Completed(complete, extractCodeBlocks(complete), usage))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emit(AiStreamEvent.Error(e.localizedMessage ?: "Streaming connection failed"))
         }

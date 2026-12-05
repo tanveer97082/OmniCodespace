@@ -174,6 +174,12 @@ class InferenceEngine:
             )
         return "\n".join(f"{m['role']}: {m['content']}" for m in messages) + "\nassistant:"
 
+    def count_tokens(self, text: str) -> int:
+        return len(self.tokenizer.encode(text, add_special_tokens=False))
+
+    def count_prompt_tokens(self, messages: List[Dict[str, str]]) -> int:
+        return self.count_tokens(self._format_prompt(messages))
+
     def stream_tokens(
         self,
         messages: List[Dict[str, str]],
@@ -241,6 +247,107 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int = 2048
     temperature: float = 0.2
     stream: bool = True
+    reasoning_effort: Optional[str] = None
+    omni_reasoning_mode: Optional[str] = None
+
+
+class AgentStreamParser:
+    """Separates private think spans and structured tool-call events from visible output."""
+
+    OPEN_MARKERS = ("<think>", "<tool_call>")
+    CLOSE_THINK = "</think>"
+    CLOSE_TOOL = "</tool_call>"
+    TOOLS = {"read_file", "edit_file", "search_code", "run_terminal"}
+
+    def __init__(self) -> None:
+        self.pending = ""
+        self.in_thought = False
+        self.thought_started_at = 0.0
+        self.event_id = 0
+
+    def feed(self, chunk: str) -> List[Dict[str, Any]]:
+        self.pending += chunk
+        events: List[Dict[str, Any]] = []
+        while self.pending:
+            if self.in_thought:
+                close_at = self.pending.find(self.CLOSE_THINK)
+                if close_at < 0:
+                    keep = min(len(self.pending), len(self.CLOSE_THINK) - 1)
+                    self.pending = self.pending[-keep:] if keep else ""
+                    break
+                self.pending = self.pending[close_at + len(self.CLOSE_THINK):]
+                self.in_thought = False
+                events.append(
+                    {
+                        "type": "thought_complete",
+                        "id": self.event_id,
+                        "elapsed_ms": max(0, int((time.monotonic() - self.thought_started_at) * 1000)),
+                    }
+                )
+                continue
+
+            marker_positions = [
+                (self.pending.find(marker), marker)
+                for marker in self.OPEN_MARKERS
+                if self.pending.find(marker) >= 0
+            ]
+            if marker_positions:
+                marker_at, marker = min(marker_positions, key=lambda item: item[0])
+                visible = self.pending[:marker_at]
+                if visible:
+                    events.append({"type": "text", "text": visible})
+                self.pending = self.pending[marker_at + len(marker):]
+                if marker == "<think>":
+                    self.event_id += 1
+                    self.in_thought = True
+                    self.thought_started_at = time.monotonic()
+                    events.append({"type": "thought_start", "id": self.event_id})
+                    continue
+
+                close_at = self.pending.find(self.CLOSE_TOOL)
+                if close_at < 0:
+                    self.pending = "<tool_call>" + self.pending
+                    break
+                payload = self.pending[:close_at]
+                self.pending = self.pending[close_at + len(self.CLOSE_TOOL):]
+                try:
+                    call = json.loads(payload)
+                    name = call.get("name")
+                    arguments = call.get("arguments", {})
+                    if name not in self.TOOLS or not isinstance(arguments, dict):
+                        raise ValueError("Unsupported tool call.")
+                    self.event_id += 1
+                    events.append(
+                        {
+                            "type": "tool_call",
+                            "id": self.event_id,
+                            "name": name,
+                            "arguments": arguments,
+                        }
+                    )
+                except (json.JSONDecodeError, AttributeError, ValueError):
+                    events.append({"type": "text", "text": "The agent emitted an invalid tool call and it was ignored."})
+                continue
+
+            keep = 0
+            for marker in self.OPEN_MARKERS:
+                for length in range(1, min(len(marker), len(self.pending) + 1)):
+                    if self.pending.endswith(marker[:length]):
+                        keep = max(keep, length)
+            safe_end = len(self.pending) - keep
+            if safe_end:
+                events.append({"type": "text", "text": self.pending[:safe_end]})
+                self.pending = self.pending[safe_end:]
+            break
+        return events
+
+    def finish(self) -> List[Dict[str, Any]]:
+        if self.in_thought or self.pending.startswith("<tool_call>"):
+            self.pending = ""
+            return []
+        text = self.pending
+        self.pending = ""
+        return [{"type": "text", "text": text}] if text else []
 
 
 @app.get("/health")
@@ -273,13 +380,49 @@ def chat_completions(req: ChatCompletionRequest):
         raise HTTPException(status_code=503, detail="Model is still initializing")
 
     msgs = [{"role": m.role, "content": m.content} for m in req.messages]
+    mode = (req.omni_reasoning_mode or "").upper()
+    if mode == "DEEP":
+        mode_instruction = (
+            "Use deeper internal reasoning for this difficult request. Do not reveal private "
+            "chain-of-thought; return a concise conclusion. "
+        )
+    else:
+        mode_instruction = "Prefer a fast, direct response. "
+    tool_instruction = (
+        "When workspace access is needed, emit a tool request exactly as "
+        '<tool_call>{"name":"read_file|edit_file|search_code|run_terminal",'
+        '"arguments":{...}}</tool_call>. Allowed arguments are read_file {path}, '
+        "edit_file {path, content}, search_code {query}, run_terminal {command}. "
+        "Never claim a tool ran before a result is returned."
+    )
+    system_index = next((i for i, message in enumerate(msgs) if message["role"] == "system"), None)
+    if system_index is None:
+        msgs.insert(0, {"role": "system", "content": mode_instruction + tool_instruction})
+    else:
+        msgs[system_index]["content"] += "\n\n" + mode_instruction + tool_instruction
+
     created = int(time.time())
     completion_id = f"chatcmpl-omni-{created}"
+    started_at = time.monotonic()
+    prompt_tokens = engine.count_prompt_tokens(msgs)
 
     if not req.stream:
-        full_text = "".join(
-            engine.stream_tokens(msgs, max_tokens=req.max_tokens, temperature=req.temperature)
-        )
+        parser = AgentStreamParser()
+        raw_parts: List[str] = []
+        visible_parts: List[str] = []
+        for token_text in engine.stream_tokens(
+            msgs, max_tokens=req.max_tokens, temperature=req.temperature
+        ):
+            raw_parts.append(token_text)
+            for event in parser.feed(token_text):
+                if event["type"] == "text":
+                    visible_parts.append(event["text"])
+        for event in parser.finish():
+            if event["type"] == "text":
+                visible_parts.append(event["text"])
+        full_text = "".join(visible_parts)
+        completion_tokens = engine.count_tokens("".join(raw_parts))
+        elapsed_ms = max(1, int((time.monotonic() - started_at) * 1000))
         return {
             "id": completion_id,
             "object": "chat.completion",
@@ -292,28 +435,72 @@ def chat_completions(req: ChatCompletionRequest):
                     "finish_reason": "stop",
                 }
             ],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+                "elapsed_ms": elapsed_ms,
+                "tokens_per_second": round(completion_tokens / (elapsed_ms / 1000), 1),
+            },
         }
 
     def event_stream() -> Generator[str, None, None]:
-        for delta in engine.stream_tokens(
-            msgs, max_tokens=req.max_tokens, temperature=req.temperature
-        ):
-            chunk = {
+        parser = AgentStreamParser()
+        raw_parts: List[str] = []
+        visible_parts: List[str] = []
+
+        def emit(
+            delta: Optional[Dict[str, str]] = None,
+            event: Optional[Dict[str, Any]] = None,
+            final: bool = False,
+        ) -> str:
+            elapsed_ms = max(1, int((time.monotonic() - started_at) * 1000))
+            completion_tokens = engine.count_tokens("".join(raw_parts))
+            payload: Dict[str, Any] = {
                 "id": completion_id,
                 "object": "chat.completion.chunk",
                 "created": created,
                 "model": engine.model_id,
-                "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": delta or {},
+                        "finish_reason": "stop" if final else None,
+                    }
+                ],
+                "omni_telemetry": {
+                    "elapsed_ms": elapsed_ms,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "tokens_per_second": round(completion_tokens / (elapsed_ms / 1000), 1),
+                },
             }
-            yield f"data: {json.dumps(chunk)}\n\n"
-        final_chunk = {
-            "id": completion_id,
-            "object": "chat.completion.chunk",
-            "created": created,
-            "model": engine.model_id,
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-        }
-        yield f"data: {json.dumps(final_chunk)}\n\n"
+            if event is not None:
+                payload["omni_event"] = event
+            if final:
+                payload["usage"] = {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                }
+            return f"data: {json.dumps(payload)}\n\n"
+
+        for delta in engine.stream_tokens(
+            msgs, max_tokens=req.max_tokens, temperature=req.temperature
+        ):
+            raw_parts.append(delta)
+            for event in parser.feed(delta):
+                kind = event["type"]
+                if kind == "text":
+                    visible_parts.append(event["text"])
+                    yield emit(delta={"content": event["text"]})
+                else:
+                    yield emit(event=event)
+        for event in parser.finish():
+            if event["type"] == "text":
+                visible_parts.append(event["text"])
+                yield emit(delta={"content": event["text"]})
+        yield emit(final=True)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

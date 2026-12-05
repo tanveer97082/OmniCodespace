@@ -7,13 +7,16 @@ import androidx.room.RoomDatabase
     entities = [
         LocalProjectEntity::class,
         InstalledToolchainEntity::class,
-        ProjectSymbolEntity::class
+        ProjectSymbolEntity::class,
+        AiSessionEntity::class,
+        AiMessageEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class OmniDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun toolchainDao(): ToolchainDao
     abstract fun symbolDao(): SymbolDao
+    abstract fun aiSessionDao(): AiSessionDao
 }

@@ -247,6 +247,121 @@
                 android:textSize="9.5sp" />
         </LinearLayout>
 
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:layout_marginBottom="4dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnAiSessions"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/bg_window_unfocused"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:paddingHorizontal="8dp"
+                    android:text="Sessions"
+                    android:textColor="@color/omni_pure_white"
+                    android:textSize="9sp" />
+
+                <TextView
+                    android:id="@+id/btnAiReasoningMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/bg_window_unfocused"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:paddingHorizontal="8dp"
+                    android:text="Fast (Coder)"
+                    android:textColor="@color/omni_pure_white"
+                    android:textSize="9sp" />
+
+                <TextView
+                    android:id="@+id/btnAiPermissionMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:background="@drawable/bg_white_button"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:paddingHorizontal="8dp"
+                    android:text="Manual Permissions"
+                    android:textColor="@color/omni_pitch_black"
+                    android:textSize="9sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:id="@+id/llAiDiffActionBar"
+            android:layout_width="match_parent"
+            android:layout_height="30dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvAiDiffSummary"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/btnAiKeepChanges"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:background="@drawable/bg_white_button"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:text="Keep"
+                android:textColor="@color/omni_pitch_black"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/btnAiUndoChanges"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingHorizontal="7dp"
+                android:text="Undo"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvAiTelemetry"
+            android:layout_width="match_parent"
+            android:layout_height="22dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="8dp"
+            android:text="Ready"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="9sp"
+            android:visibility="gone" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="34dp"

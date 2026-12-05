@@ -25,6 +25,7 @@ import com.omnicodespace.ide.R
 import com.omnicodespace.ide.data.toolchains.ActiveFileRunner
 import com.omnicodespace.ide.terminal.AnsiColorParser
 import com.omnicodespace.ide.terminal.TerminalSessionManager
+import java.util.UUID
 
 /**
  * Custom Native Android Terminal Emulator View (XML + RecyclerView + Java TerminalSessionManager).
@@ -37,6 +38,15 @@ class NativeTerminalView @JvmOverloads constructor(
     attrs: AttributeSet? = null
 ) : LinearLayout(context, attrs) {
 
+    data class CommandResult(val output: String, val exitCode: Int)
+
+    private data class CommandCapture(
+        val sessionId: String,
+        val marker: String,
+        val output: StringBuilder,
+        val onComplete: (CommandResult) -> Unit
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabLayout: TabLayout
     private val btnNewSession: TextView
@@ -48,6 +58,8 @@ class NativeTerminalView @JvmOverloads constructor(
     private var activeSessionId: String? = null
     private var sessionManager: TerminalSessionManager? = null
     private var commandPermissionCard: LinearLayout? = null
+    private var commandCapture: CommandCapture? = null
+    private val maxCapturedOutput = 32_768
 
     private val commandHistory = mutableListOf<String>()
     private var historyIndex = -1
@@ -92,6 +104,7 @@ class NativeTerminalView @JvmOverloads constructor(
                     mainHandler.post {
                         appendLine(sessionId, parsed)
                         onLiveOutputLine?.invoke(line)
+                        captureCommandOutput(sessionId, line)
                         if (isError) {
                             ActiveFileRunner.extractErrorLineNumber(line)?.let { errLine ->
                                 onErrorLineDetected?.invoke(errLine)
@@ -124,9 +137,35 @@ class NativeTerminalView @JvmOverloads constructor(
     }
 
     fun runCommandInActiveSession(command: String) {
+        sendCommandInActiveSession(command, command)
+    }
+
+    fun runCommandAndCapture(
+        command: String,
+        onComplete: (CommandResult) -> Unit
+    ): Boolean {
+        val sid = activeSessionId ?: return false
+        if (commandCapture != null || sessionManager == null) return false
+        val marker = "__OMNI_AI_EXIT_${UUID.randomUUID()}__"
+        commandCapture = CommandCapture(sid, marker, StringBuilder(), onComplete)
+        val wrappedCommand =
+            "{\n$command\n}; __omni_ai_status=\$?; printf '\\n$marker:%s\\n' \"\$__omni_ai_status\""
+        sendCommandInActiveSession(wrappedCommand, command, allowClear = false)
+        return activeSessionId == sid
+    }
+
+    fun cancelCommandCapture() {
+        commandCapture = null
+    }
+
+    private fun sendCommandInActiveSession(
+        command: String,
+        displayedCommand: String,
+        allowClear: Boolean = true
+    ) {
         val sid = activeSessionId ?: return
-        val trimmed = command.trim()
-        if (trimmed == "clear") {
+        val trimmed = displayedCommand.trim()
+        if (allowClear && trimmed == "clear") {
             sessionBuffers[sid]?.clear()
             lineAdapter.submitLines(emptyList())
             return
@@ -135,8 +174,34 @@ class NativeTerminalView @JvmOverloads constructor(
             commandHistory.add(trimmed)
             historyIndex = -1
         }
-        appendLine(sid, AnsiColorParser.parse("\u001B[1;37m$ $command\u001B[0m", false))
+        appendLine(sid, AnsiColorParser.parse("\u001B[1;37m$ $displayedCommand\u001B[0m", false))
         sessionManager?.sendCommand(sid, command)
+    }
+
+    private fun captureCommandOutput(sessionId: String, line: String) {
+        val capture = commandCapture ?: return
+        if (capture.sessionId != sessionId) return
+        val markerIndex = line.indexOf(capture.marker)
+        if (markerIndex < 0) {
+            capture.output.append(line).append('\n')
+            if (capture.output.length > maxCapturedOutput) {
+                capture.output.delete(0, capture.output.length - maxCapturedOutput)
+            }
+            return
+        }
+
+        capture.output.append(line.substring(0, markerIndex))
+        val exitCode = Regex("${Regex.escape(capture.marker)}:(-?\\d+)")
+            .find(line.substring(markerIndex))
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+        commandCapture = null
+        if (exitCode == null) {
+            capture.onComplete(CommandResult(capture.output.toString(), -1))
+        } else {
+            capture.onComplete(CommandResult(capture.output.toString().trimEnd(), exitCode))
+        }
     }
 
     fun sendVirtualKey(label: String) = handleVirtualKey(label)

@@ -2,6 +2,7 @@ package com.omnicodespace.ide.data.local
 
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -54,6 +55,40 @@ data class ProjectSymbolEntity(
     val importsCsv: String = "",
     val referencesCsv: String = "",
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ai_sessions")
+data class AiSessionEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = createdAt,
+    val isArchived: Boolean = false,
+    val reasoningMode: String = "FAST"
+)
+
+@Entity(
+    tableName = "ai_messages",
+    foreignKeys = [
+        ForeignKey(
+            entity = AiSessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["sessionId", "createdAt"])]
+)
+data class AiMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sessionId: String,
+    val role: String,
+    val content: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val elapsedMs: Long = 0L,
+    val promptTokens: Int = 0,
+    val completionTokens: Int = 0,
+    val tokensPerSecond: Double = 0.0
 )
 
 @Dao
@@ -127,4 +162,31 @@ interface SymbolDao {
             insertAll(symbols)
         }
     }
+}
+
+@Dao
+interface AiSessionDao {
+    @Query("SELECT * FROM ai_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getSession(sessionId: String): AiSessionEntity?
+
+    @Query("SELECT * FROM ai_sessions WHERE isArchived = :archived ORDER BY updatedAt DESC")
+    suspend fun getSessions(archived: Boolean): List<AiSessionEntity>
+
+    @Query("SELECT * FROM ai_messages WHERE sessionId = :sessionId ORDER BY createdAt, id")
+    suspend fun getMessages(sessionId: String): List<AiMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: AiSessionEntity)
+
+    @Insert
+    suspend fun insertMessage(message: AiMessageEntity)
+
+    @Query("UPDATE ai_sessions SET title = :title, updatedAt = :updatedAt WHERE id = :sessionId")
+    suspend fun updateSessionTitle(sessionId: String, title: String, updatedAt: Long)
+
+    @Query("UPDATE ai_sessions SET updatedAt = :updatedAt WHERE id = :sessionId")
+    suspend fun touchSession(sessionId: String, updatedAt: Long)
+
+    @Query("UPDATE ai_sessions SET isArchived = :archived WHERE id = :sessionId")
+    suspend fun setArchived(sessionId: String, archived: Boolean)
 }
