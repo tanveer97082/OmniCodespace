@@ -199,38 +199,11 @@
                 android:paddingEnd="24dp"
                 android:paddingBottom="48dp"
                 android:scrollHorizontally="true"
+                android:showSoftInputOnFocus="false"
                 android:textColor="@color/syntax_default"
                 android:textSize="13sp" />
         </HorizontalScrollView>
     </ScrollView>
-
-    <!-- Auto-Hiding Pure Coding Symbol Shortcut Bar (Hidden when Terminal is off & not typing; NO Save/Copy/Find/Undo/Redo) -->
-    <LinearLayout
-        android:id="@+id/llEditorSymbolBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/omni_surface_dark"
-        android:orientation="vertical">
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/omni_divider_gray" />
-
-        <HorizontalScrollView
-            android:layout_width="match_parent"
-            android:layout_height="34dp"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:id="@+id/symbolShortcutContainer"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="4dp" />
-        </HorizontalScrollView>
-    </LinearLayout>
 
     <com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
         android:id="@+id/omniCodingKeyboard"

@@ -56,7 +56,7 @@ class ExplorerAdapter(
         val node = nodes[position]
         val density = holder.itemView.resources.displayMetrics.density
         holder.itemView.setPadding(
-            ((12 + node.depth * 14) * density).toInt(),
+            ((10 + node.depth * 12) * density).toInt(),
             0,
             (12 * density).toInt(),
             0
@@ -80,7 +80,8 @@ class ExplorerAdapter(
                 when (node.gitStatus) {
                     "M" -> R.color.syntax_function
                     "A" -> R.color.syntax_type
-                    else -> R.color.syntax_string
+                    "U" -> R.color.syntax_string
+                    else -> R.color.omni_muted_text
                 }
             )
         )

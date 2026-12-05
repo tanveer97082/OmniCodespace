@@ -2,49 +2,114 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/omni_pitch_black"
+    android:background="#000000"
     android:orientation="vertical"
     android:padding="3dp">
 
-    <HorizontalScrollView
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:scrollbars="none">
+        android:layout_height="38dp"
+        android:orientation="horizontal">
 
-        <LinearLayout
-            android:id="@+id/codingKeyboardNavigationRow"
-            android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/keyboardClipboard"
+            android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+            android:layout_weight="1.4"
+            android:text="📋 Clipboard" />
 
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:id="@+id/codingKeyboardSymbolRow"
-            android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/keyboardTextEdit"
+            android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+            android:layout_weight="1.4"
+            android:text="✛ Text Edit" />
+
+        <TextView
+            android:id="@+id/keyboardSystem"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Sys KB" />
+
+        <TextView
+            android:id="@+id/keyboardHide"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="0.8"
+            android:text="Hide ⌄" />
+    </LinearLayout>
 
     <LinearLayout
-        android:id="@+id/codingKeyboardLetters"
+        android:id="@+id/codingKeyboardTypingBody"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        android:orientation="vertical">
 
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:scrollbars="none">
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:clipToPadding="false"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/codingKeyboardNavigationRow"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <HorizontalScrollView
+            android:id="@+id/codingKeyboardSymbolScroller"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:clipToPadding="false"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/codingKeyboardSymbolRow"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:id="@+id/codingKeyboardLetters"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
 
         <LinearLayout
             android:id="@+id/codingKeyboardSnippets"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
             android:orientation="horizontal" />
-    </HorizontalScrollView>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/keyboardClipboardPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/keyboardClipboardClear"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:text="Clear history" />
+
+        <LinearLayout
+            android:id="@+id/keyboardClipboardItems"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </LinearLayout>
+
+    <include
+        android:id="@+id/keyboardTextEditPanel"
+        layout="@layout/layout_keyboard_text_edit"
+        android:visibility="gone" />
 </LinearLayout>

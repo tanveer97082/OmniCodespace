@@ -28,6 +28,7 @@
         android:importantForAutofill="no"
         android:inputType="textNoSuggestions|textVisiblePassword"
         android:singleLine="true"
+        android:showSoftInputOnFocus="false"
         android:textColor="@color/omni_pure_white"
         android:textColorHint="@color/omni_line_number"
         android:textSize="12sp" />

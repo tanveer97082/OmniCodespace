@@ -180,7 +180,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private lateinit var btnOverflowMenu: View
 
     private var codeEditorView: CodeEditorView? = null
-    private var editorSymbolBarView: View? = null
     private var editorFindReplaceBarView: View? = null
     private var editorReplaceRowView: View? = null
     private var editorFindInputView: EditText? = null
@@ -350,19 +349,14 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         bindService(hostIntent, hostServiceConnection, Context.BIND_AUTO_CREATE)
     }
 
-    private fun updateEditorSymbolBarVisibility() {
-        val showBar = isTerminalVisible || isCodingKeyboardVisible
-        editorSymbolBarView?.visibility = if (showBar) View.VISIBLE else View.GONE
-    }
-
     private fun setCodingKeyboardVisible(visible: Boolean) {
         isCodingKeyboardVisible = visible
-        codingKeyboardView?.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) codingKeyboardView?.showSmoothly()
+        else codingKeyboardView?.visibility = View.GONE
         findViewById<TextView>(R.id.btnTopToggleCodingKeyboard)?.apply {
             setBackgroundResource(if (visible) R.drawable.bg_white_button else R.drawable.bg_window_unfocused)
             setTextColor(getColor(if (visible) R.color.omni_pitch_black else R.color.omni_pure_white))
         }
-        updateEditorSymbolBarVisibility()
     }
 
     private fun openInlineEditorFind(withReplace: Boolean) {
@@ -390,7 +384,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     }
 
     private fun setupTopBarActions() {
-        val btnTopSave = findViewById<TextView>(R.id.btnTopSaveFile)
         val btnTopTerminal = findViewById<TextView>(R.id.btnTopToggleTerminal)
         val btnTopCodingKeyboard = findViewById<TextView>(R.id.btnTopToggleCodingKeyboard)
         val btnTopUndo = findViewById<TextView>(R.id.btnTopUndo)
@@ -406,20 +399,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             }
         }
 
-        // 3) Top Bar Save File Button
-        btnTopSave.setOnClickListener {
-            val active = editorViewModel.state.value.activeTab
-            if (active == null) {
-                editorViewModel.newUntitledFile()
-                openSaveAsDialog()
-            } else if (active.isUntitled) {
-                openSaveAsDialog()
-            } else {
-                saveActiveEditorFileWithLsp()
-            }
-        }
-
-        // 4) Dedicated One-Tap Terminal Show/Hide Button [>_] + Auto-Hide Bottom Symbol Bar
+        // Dedicated One-Tap Terminal Show/Hide Button [>_].
         btnTopTerminal.setOnClickListener {
             val existingTerm = windowManager.findWindow("win_terminal")
             val termVisibleNow = existingTerm != null && existingTerm.frameView.visibility == View.VISIBLE
@@ -442,7 +422,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 windowManager.applySnapMode(termWin, FloatingWindowManager.SnapMode.BOTTOM_HALF)
                 windowManager.focusWindow(termWin)
             }
-            updateEditorSymbolBarVisibility()
         }
 
         btnTopCodingKeyboard.setOnClickListener {
@@ -468,20 +447,12 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             showConsolidatedOverflowMenu(anchor)
         }
 
-        // Observe open files and render compact shortened chips with (×) + update Save/Undo/Redo states
+        // Observe open files and render compact shortened chips with (×) + update Undo/Redo states.
         val topOpenFilesContainer = findViewById<LinearLayout>(R.id.llTopOpenFileChips)
         val density = resources.displayMetrics.density
         lifecycleScope.launch {
             editorViewModel.state.collect { state ->
                 val active = state.activeTab
-                // Highlight Save button crisp white when active file has unsaved changes
-                if (active?.isDirty == true) {
-                    btnTopSave.setBackgroundResource(R.drawable.bg_white_button)
-                    btnTopSave.setTextColor(getColor(R.color.omni_pitch_black))
-                } else {
-                    btnTopSave.setBackgroundResource(R.drawable.bg_window_unfocused)
-                    btnTopSave.setTextColor(getColor(R.color.omni_pure_white))
-                }
                 btnTopUndo.alpha = if (active != null && active.undoStack.isNotEmpty()) 1f else 0.35f
                 btnTopRedo.alpha = if (active != null && active.redoStack.isNotEmpty()) 1f else 0.35f
 
@@ -578,6 +549,16 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         }
 
         // 1. EDITOR TOOLS
+        menuView.findViewById<View>(R.id.menuSaveFile).setOnClickListener {
+            popup.dismiss()
+            val active = editorViewModel.state.value.activeTab
+            if (active == null || active.isUntitled) {
+                if (active == null) editorViewModel.newUntitledFile()
+                openSaveAsDialog()
+            } else {
+                saveActiveEditorFileWithLsp()
+            }
+        }
         menuView.findViewById<View>(R.id.menuSaveAs).setOnClickListener {
             popup.dismiss()
             if (editorViewModel.state.value.activeTab == null) editorViewModel.newUntitledFile()
@@ -1502,8 +1483,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         val view = LayoutInflater.from(this).inflate(R.layout.view_code_editor, null)
         val editor = view.findViewById<CodeEditorView>(R.id.codeEditorView)
-        val symbolContainer = view.findViewById<LinearLayout>(R.id.symbolShortcutContainer)
-        val symbolBar = view.findViewById<View>(R.id.llEditorSymbolBar)
         val codingKeyboard = view.findViewById<OmniCodingKeyboardView>(R.id.omniCodingKeyboard)
         val findBar = view.findViewById<View>(R.id.llEditorFindReplaceBar)
         val replaceRow = view.findViewById<View>(R.id.llEditorReplaceRow)
@@ -1520,26 +1499,32 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         if (filePath == null) {
             codeEditorView = editor
-            editorSymbolBarView = symbolBar
             codingKeyboardView = codingKeyboard
             editorFindReplaceBarView = findBar
             editorReplaceRowView = replaceRow
             editorFindInputView = etFind
         }
 
-        populateCodingSymbolBar(symbolContainer, editor)
-        populateTerminalShortcutBar(symbolContainer)
-        symbolBar.visibility = if (isTerminalVisible || isCodingKeyboardVisible) View.VISIBLE else View.GONE
+        editor.showSoftInputOnFocus = false
         codingKeyboard.setTargetEditor(editor)
         codingKeyboard.onUndo = { editorViewModel.undo(filePath) }
         codingKeyboard.onRedo = { editorViewModel.redo(filePath) }
-        codingKeyboard.onHideKeyboard = { setCodingKeyboardVisible(false) }
+        codingKeyboard.onHideKeyboard = {
+            if (filePath == null) setCodingKeyboardVisible(false)
+            else codingKeyboard.visibility = View.GONE
+        }
         codingKeyboard.onSystemKeyboard = {
-            setCodingKeyboardVisible(false)
+            if (filePath == null) setCodingKeyboardVisible(false)
+            else codingKeyboard.visibility = View.GONE
             editor.requestFocus()
             WindowInsetsControllerCompat(window, editor).show(WindowInsetsCompat.Type.ime())
         }
-        if (filePath == null) updateEditorSymbolBarVisibility()
+        editor.setOnClickListener {
+            editor.showSoftInputOnFocus = false
+            WindowInsetsControllerCompat(window, editor).hide(WindowInsetsCompat.Type.ime())
+            if (filePath == null) setCodingKeyboardVisible(true)
+            else codingKeyboard.showSmoothly()
+        }
 
         fun updateContent(content: String) {
             if (filePath == null) editorViewModel.updateActiveContent(content)
@@ -1737,7 +1722,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                     setBackgroundResource(R.drawable.bg_terminal_toggle_inactive)
                     setTextColor(getColor(R.color.omni_pure_white))
                 }
-                updateEditorSymbolBarVisibility()
             }
         )
     }
@@ -3058,7 +3042,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         pendingAiTerminalResolver = onDecision
         val terminalWindow = openTerminalFloatingWindow()
         isTerminalVisible = true
-        updateEditorSymbolBarVisibility()
         windowManager.focusWindow(terminalWindow)
 
         val resolve: (Boolean, Boolean) -> Unit = { allow, always ->
@@ -3108,7 +3091,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         if (!awaitAiTerminalCommand(command, requestingWorker)) return AiTerminalExecution(approved = false)
         val terminalWindow = openTerminalFloatingWindow()
         isTerminalVisible = true
-        updateEditorSymbolBarVisibility()
         windowManager.focusWindow(terminalWindow)
 
         val result = CompletableDeferred<NativeTerminalView.CommandResult>()
@@ -3137,7 +3119,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private fun runApprovedAiTerminalCommand(command: String) {
         val terminalWindow = openTerminalFloatingWindow()
         isTerminalVisible = true
-        updateEditorSymbolBarVisibility()
         windowManager.focusWindow(terminalWindow)
         terminalView?.runCommandInActiveSession(command)
     }
@@ -3333,73 +3314,6 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         windowManager.focusWindow(termWin)
         terminalView?.runCommandInActiveSession(plan.shellCommand)
         outputBodyView?.append("\n[Run ${plan.language}] ${plan.shellCommand}")
-    }
-
-    private fun populateCodingSymbolBar(container: LinearLayout, editor: CodeEditorView) {
-        val symbols = listOf("{", "}", "(", ")", "[", "]", ";", ":", "=", "<", ">", "/", "\\", "|", "&", "$", "#")
-        val density = resources.displayMetrics.density
-        symbols.forEach { sym ->
-            val btn = TextView(this).apply {
-                text = sym
-                textSize = 13f
-                typeface = Typeface.MONOSPACE
-                gravity = Gravity.CENTER
-                setTextColor(getColor(R.color.omni_pure_white))
-                setBackgroundResource(R.drawable.bg_window_unfocused)
-                setOnClickListener { editor.insertSymbolAtCursor(sym) }
-            }
-            val lp = LinearLayout.LayoutParams((34 * density).toInt(), (28 * density).toInt()).apply {
-                marginEnd = (4 * density).toInt()
-            }
-            container.addView(btn, lp)
-        }
-    }
-
-    private fun populateTerminalShortcutBar(container: LinearLayout) {
-        val keys = listOf(
-            "Ctrl+C", "Ctrl+D", "Ctrl+Z", "Ctrl+L", "Esc", "Tab",
-            "Up", "Down", "Left", "Right", "Home", "End",
-            "|", "/", "-", "~", "&&", "Run Gradle Check"
-        )
-        val density = resources.displayMetrics.density
-        val divider = View(this).apply {
-            setBackgroundColor(getColor(R.color.omni_divider_gray))
-        }
-        container.addView(
-            divider,
-            LinearLayout.LayoutParams((1 * density).toInt(), (22 * density).toInt()).apply {
-                marginEnd = (5 * density).toInt()
-            }
-        )
-        keys.forEach { key ->
-            val button = TextView(this).apply {
-                text = key
-                textSize = 10f
-                typeface = Typeface.MONOSPACE
-                gravity = Gravity.CENTER
-                setTextColor(getColor(R.color.omni_pure_white))
-                setBackgroundResource(
-                    if (key == "Run Gradle Check") R.drawable.bg_window_focused
-                    else R.drawable.bg_surface_bordered
-                )
-                setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
-                setOnClickListener {
-                    if (key == "Run Gradle Check") {
-                        openTerminalFloatingWindow()
-                        terminalView?.runCommandInActiveSession("./gradlew assembleDebug")
-                    } else {
-                        terminalView?.sendVirtualKey(key)
-                    }
-                }
-            }
-            container.addView(
-                button,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    (26 * density).toInt()
-                ).apply { marginEnd = (4 * density).toInt() }
-            )
-        }
     }
 
     // =========================================================================

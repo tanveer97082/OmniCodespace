@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,6 +57,7 @@ class EditorViewModel @Inject constructor(
     private val _saveCompleted = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val saveCompleted = _saveCompleted.asSharedFlow()
     private val openRequestId = AtomicLong()
+    private val autoSaveJobs = mutableMapOf<String, Job>()
 
     fun openFile(file: File) {
         val requestId = openRequestId.incrementAndGet()
@@ -105,6 +108,8 @@ class EditorViewModel @Inject constructor(
     }
 
     private fun updateContentAtIndex(index: Int, newContent: String) {
+        val previous = _state.value.tabs.getOrNull(index) ?: return
+        if (previous.content == newContent) return
         _state.update { current ->
             val tab = current.tabs.getOrNull(index) ?: return@update current
             val updatedTab = tab.copy(
@@ -118,6 +123,9 @@ class EditorViewModel @Inject constructor(
                 activeTabIndex = index
             )
         }
+        _state.value.tabs.getOrNull(index)
+            ?.takeUnless { it.isUntitled }
+            ?.let { scheduleAutoSave(it.filePath) }
     }
 
     fun updateActiveCursor(start: Int, end: Int) {
@@ -148,6 +156,8 @@ class EditorViewModel @Inject constructor(
     }
 
     fun undo(filePath: String? = null) {
+        val path = filePath ?: _state.value.activeTab?.filePath
+        val originalContent = path?.let { target -> _state.value.tabs.firstOrNull { it.filePath == target }?.content }
         _state.update { current ->
             val idx = filePath?.let { path -> current.tabs.indexOfFirst { it.filePath == path } }
                 ?: current.activeTabIndex
@@ -164,9 +174,14 @@ class EditorViewModel @Inject constructor(
                 activeTabIndex = idx
             )
         }
+        if (path != null && _state.value.tabs.firstOrNull { it.filePath == path }?.content != originalContent) {
+            scheduleAutoSave(path)
+        }
     }
 
     fun redo(filePath: String? = null) {
+        val path = filePath ?: _state.value.activeTab?.filePath
+        val originalContent = path?.let { target -> _state.value.tabs.firstOrNull { it.filePath == target }?.content }
         _state.update { current ->
             val idx = filePath?.let { path -> current.tabs.indexOfFirst { it.filePath == path } }
                 ?: current.activeTabIndex
@@ -183,10 +198,29 @@ class EditorViewModel @Inject constructor(
                 activeTabIndex = idx
             )
         }
+        if (path != null && _state.value.tabs.firstOrNull { it.filePath == path }?.content != originalContent) {
+            scheduleAutoSave(path)
+        }
     }
 
     fun saveActiveFile() {
         val tab = _state.value.activeTab ?: return
+        if (tab.isUntitled) return
+        autoSaveJobs.remove(tab.filePath)?.cancel()
+        persistFile(tab.filePath, reportSuccess = true)
+    }
+
+    private fun scheduleAutoSave(filePath: String) {
+        autoSaveJobs.remove(filePath)?.cancel()
+        autoSaveJobs[filePath] = viewModelScope.launch {
+            delay(AUTO_SAVE_DELAY_MS)
+            autoSaveJobs.remove(filePath)
+            persistFile(filePath, reportSuccess = false)
+        }
+    }
+
+    private fun persistFile(filePath: String, reportSuccess: Boolean) {
+        val tab = _state.value.tabs.firstOrNull { it.filePath == filePath } ?: return
         if (tab.isUntitled) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -200,10 +234,10 @@ class EditorViewModel @Inject constructor(
                         ?: throw IOException("Unable to open the selected document for writing.")
                 }
             } catch (error: IOException) {
-                _saveErrors.emit(error.localizedMessage ?: "Unable to save the active file.")
+                _saveErrors.emit(error.localizedMessage ?: "Unable to save ${tab.fileName}.")
                 return@launch
             } catch (error: SecurityException) {
-                _saveErrors.emit(error.localizedMessage ?: "The selected file is no longer writable.")
+                _saveErrors.emit(error.localizedMessage ?: "${tab.fileName} is no longer writable.")
                 return@launch
             }
             _state.update { current ->
@@ -213,7 +247,7 @@ class EditorViewModel @Inject constructor(
                 val saved = currentTab.copy(isDirty = currentTab.content != tab.content)
                 current.copy(tabs = current.tabs.toMutableList().apply { set(idx, saved) })
             }
-            _saveCompleted.emit(tab.fileName)
+            if (reportSuccess) _saveCompleted.emit(tab.fileName)
         }
     }
 
@@ -322,5 +356,9 @@ class EditorViewModel @Inject constructor(
         if (find.isEmpty()) return
         val active = _state.value.activeTab ?: return
         updateActiveContent(active.content.replace(find, replace))
+    }
+
+    private companion object {
+        const val AUTO_SAVE_DELAY_MS = 650L
     }
 }

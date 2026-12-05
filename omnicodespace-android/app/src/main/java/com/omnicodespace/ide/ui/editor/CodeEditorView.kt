@@ -87,6 +87,7 @@ class CodeEditorView @JvmOverloads constructor(
 
     init {
         typeface = Typeface.MONOSPACE
+        showSoftInputOnFocus = false
         setBackgroundColor(Color.parseColor("#000000"))
         setTextColor(Color.parseColor("#FFFFFF"))
         setPadding(gutterWidthPx + (12 * density).toInt(), paddingTop, paddingRight, paddingBottom)

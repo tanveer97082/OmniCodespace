@@ -66,4 +66,10 @@
         android:clipToPadding="false"
         android:padding="8dp" />
 
+    <com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
+        android:id="@+id/terminalCodingKeyboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
+
 </LinearLayout>

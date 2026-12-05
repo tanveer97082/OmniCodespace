@@ -12,7 +12,7 @@
         android:background="@color/omni_pitch_black"
         android:orientation="vertical">
 
-        <!-- Top Header Bar: [≡] | Compact Open Files | [💾 Save] | [>_ Term] | [↶ Undo] [↷ Redo] | [⋮] -->
+        <!-- Top Header Bar: [≡] | Open Files | Terminal | Keyboard | Undo | Redo | AI | Menu -->
         <LinearLayout
             android:id="@+id/topWorkspaceBar"
             android:layout_width="match_parent"
@@ -53,21 +53,7 @@
                     android:orientation="horizontal" />
             </HorizontalScrollView>
 
-            <!-- 3) Save File Button (highlights crisp white when active file has unsaved changes) -->
-            <TextView
-                android:id="@+id/btnTopSaveFile"
-                android:layout_width="30dp"
-                android:layout_height="28dp"
-                android:layout_marginEnd="3dp"
-                android:background="@drawable/bg_window_unfocused"
-                android:contentDescription="Save Active File"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:text="💾"
-                android:textColor="@color/omni_pure_white"
-                android:textSize="12sp" />
-
-            <!-- 4) Terminal Show/Hide Toggle [>_] -->
+            <!-- Terminal Show/Hide Toggle [>_] -->
             <TextView
                 android:id="@+id/btnTopToggleTerminal"
                 android:layout_width="30dp"
@@ -271,6 +257,8 @@
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="38dp"
+            android:clipToPadding="false"
+            android:fillViewport="false"
             android:scrollbars="none">
 
             <LinearLayout

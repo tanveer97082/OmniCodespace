@@ -21,11 +21,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.tabs.TabLayout
 import com.omnicodespace.ide.R
 import com.omnicodespace.ide.data.toolchains.ActiveFileRunner
 import com.omnicodespace.ide.terminal.AnsiColorParser
 import com.omnicodespace.ide.terminal.TerminalSessionManager
+import com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
 import java.util.UUID
 
 /**
@@ -52,6 +55,7 @@ class NativeTerminalView @JvmOverloads constructor(
     private val tabLayout: TabLayout
     private val btnNewSession: TextView
     private val recyclerView: RecyclerView
+    private val codingKeyboard: OmniCodingKeyboardView
     private var etInput: EditText? = null
 
     private val sessionBuffers = LinkedHashMap<String, MutableList<SpannableStringBuilder>>()
@@ -78,6 +82,7 @@ class NativeTerminalView @JvmOverloads constructor(
         tabLayout = findViewById(R.id.terminalTabLayout)
         btnNewSession = findViewById(R.id.btnNewTerminalSession)
         recyclerView = findViewById(R.id.rvTerminalOutput)
+        codingKeyboard = findViewById(R.id.terminalCodingKeyboard)
         recyclerView.layoutManager = LinearLayoutManager(context).apply {
             stackFromEnd = false
         }
@@ -297,18 +302,45 @@ class NativeTerminalView @JvmOverloads constructor(
         etInput = input
         input.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                val cmd = input.text?.toString().orEmpty()
-                input.setText("")
-                if (cmd.isNotBlank()) runCommandInActiveSession(cmd)
+                submitPrompt(input)
                 true
             } else {
                 false
             }
         }
+        input.showSoftInputOnFocus = false
+        codingKeyboard.setTargetEditor(input)
+        codingKeyboard.onEnter = { submitPrompt(input) }
+        codingKeyboard.onHideKeyboard = { codingKeyboard.visibility = View.GONE }
+        codingKeyboard.onSystemKeyboard = {
+            codingKeyboard.visibility = View.GONE
+            input.requestFocus()
+            ViewCompat.getWindowInsetsController(input)?.show(WindowInsetsCompat.Type.ime())
+        }
+        input.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) showCodingKeyboard(input)
+        }
+        input.setOnClickListener { showCodingKeyboard(input) }
+    }
+
+    private fun submitPrompt(input: EditText) {
+        val cmd = input.text?.toString().orEmpty()
+        input.setText("")
+        if (cmd.isNotBlank()) runCommandInActiveSession(cmd)
+    }
+
+    private fun showCodingKeyboard(input: EditText) {
+        input.showSoftInputOnFocus = false
+        ViewCompat.getWindowInsetsController(input)?.hide(WindowInsetsCompat.Type.ime())
+        codingKeyboard.showSmoothly()
+        input.requestFocus()
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupPinchToZoom() {
+        var touchDownX = 0f
+        var touchDownY = 0f
+        val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
         val scaleDetector = ScaleGestureDetector(
             context,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -321,6 +353,19 @@ class NativeTerminalView @JvmOverloads constructor(
         )
         recyclerView.setOnTouchListener { _, event ->
             scaleDetector.onTouchEvent(event)
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    touchDownX = event.x
+                    touchDownY = event.y
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dx = event.x - touchDownX
+                    val dy = event.y - touchDownY
+                    if (!scaleDetector.isInProgress && dx * dx + dy * dy < touchSlop * touchSlop) {
+                        etInput?.let(::showCodingKeyboard)
+                    }
+                }
+            }
             false
         }
     }
