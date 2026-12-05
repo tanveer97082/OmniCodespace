@@ -101,7 +101,15 @@ class GitSyncEngine @Inject constructor(
                             .filter { it.newPath == relativePath || it.oldPath == relativePath }
                             .forEach { entry ->
                                 val patch = ByteArrayOutputStream()
-                                formatter.format(patch, entry)
+                                val entryFormatter = DiffFormatter(patch).apply {
+                                    setRepository(repository)
+                                    setDetectRenames(true)
+                                }
+                                try {
+                                    entryFormatter.format(entry)
+                                } finally {
+                                    entryFormatter.close()
+                                }
                                 var currentLine = 0
                                 patch.toString(Charsets.UTF_8.name()).lineSequence().forEach { line ->
                                     val hunk = Regex("""@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@""").find(line)
@@ -150,7 +158,7 @@ class GitSyncEngine @Inject constructor(
                     try {
                         formatter.scan(oldTree, FileTreeIterator(repository))
                             .filter { it.newPath == relativePath || it.oldPath == relativePath }
-                            .forEach { formatter.format(output, it) }
+                            .forEach { formatter.format(it) }
                         output.toString(Charsets.UTF_8.name())
                     } finally {
                         formatter.close()

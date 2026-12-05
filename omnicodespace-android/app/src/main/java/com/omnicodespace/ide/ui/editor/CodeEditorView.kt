@@ -269,7 +269,7 @@ class CodeEditorView @JvmOverloads constructor(
     fun currentLine(): Int = getActiveLineIndex() + 1
 
     fun symbolLines(): List<Pair<String, Int>> {
-        val editable = text ?: return
+        val editable = text ?: return emptyList()
         val source = editable.toString()
         val symbols = mutableListOf<Pair<String, Int>>()
         val regex = Regex("""^\s*(?:(?:public|private|protected|internal|static|async|export|fun|def|fn|class|interface|object|struct|enum|function)\s+)+([A-Za-z_$][\w$]*)""")

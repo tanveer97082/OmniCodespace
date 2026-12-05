@@ -943,7 +943,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             }
 
             lateinit var dialog: AlertDialog
-            var filteredActions = actions
+            var filteredActions: List<CommandPaletteAction> = actions
             val adapter = object : RecyclerView.Adapter<PaletteViewHolder>() {
                 override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PaletteViewHolder =
                     PaletteViewHolder(TextView(parent.context).apply {
