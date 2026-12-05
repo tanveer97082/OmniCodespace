@@ -376,9 +376,11 @@
   <script>
     const urlParams = new URLSearchParams(window.location.search);
     let pairingPin = urlParams.get("pin") || sessionStorage.getItem("omni_pin") || "";
+    let sessionToken = urlParams.get("token") || urlParams.get("session") || sessionStorage.getItem("omni_token") || "";
     if (urlParams.get("pin")) {
       sessionStorage.setItem("omni_pin", pairingPin);
     }
+    if (sessionToken) sessionStorage.setItem("omni_token", sessionToken);
 
     let activePath = "";
     let activeDirty = false;
@@ -423,6 +425,7 @@
     function apiHeaders() {
       const h = { "Content-Type": "application/json" };
       if (pairingPin) h["X-Omni-Pin"] = pairingPin;
+      if (sessionToken) h["X-Omni-Token"] = sessionToken;
       return h;
     }
 
@@ -444,7 +447,7 @@
       sessionStorage.setItem("omni_pin", pairingPin);
       pinError.textContent = "";
       const ok = await verifyAuth();
-      if (!ok) pinError.textContent = "Invalid 6-digit PIN. Check your Android device.";
+      if (!ok) pinError.textContent = "Invalid PIN or session token. After five failures, access is locked for 60 seconds.";
     });
 
     async function loadTree() {
@@ -508,7 +511,8 @@
     }
 
     function reloadPreview() {
-      const qs = pairingPin ? "?pin=" + encodeURIComponent(pairingPin) + "&t=" + Date.now() : "?t=" + Date.now();
+      const credential = sessionToken ? "token=" + encodeURIComponent(sessionToken) : "pin=" + encodeURIComponent(pairingPin);
+      const qs = "?" + credential + "&t=" + Date.now();
       const path = activePath.split("/").map(encodeURIComponent).join("/");
       livePreview.src = "/preview/" + path + qs;
     }
@@ -526,7 +530,8 @@
         try { termSocket.close(); } catch (_) {}
       }
       const proto = location.protocol === "https:" ? "wss://" : "ws://";
-      const wsUrl = proto + location.host + "/ws/terminal" + (pairingPin ? "?pin=" + encodeURIComponent(pairingPin) : "");
+      const credential = sessionToken ? "token=" + encodeURIComponent(sessionToken) : "pin=" + encodeURIComponent(pairingPin);
+      const wsUrl = proto + location.host + "/ws/terminal?" + credential;
       termSocket = new WebSocket(wsUrl);
       termSocket.onmessage = (ev) => {
         try {

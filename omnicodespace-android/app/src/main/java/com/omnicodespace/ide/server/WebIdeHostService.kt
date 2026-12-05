@@ -9,8 +9,11 @@ import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import androidx.core.app.ServiceCompat
 import androidx.core.app.NotificationCompat
 import com.omnicodespace.ide.R
+import com.omnicodespace.ide.data.diagnostics.AppDiagnosticsLogger
 import com.omnicodespace.ide.terminal.TerminalSessionManager
 import java.io.File
 import java.net.Inet4Address
@@ -38,6 +41,10 @@ class WebIdeHostService : Service() {
 
     private val binder = LocalBinder()
     private val secureRandom = SecureRandom()
+    private val serviceTypeFlags: Int
+        get() = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+            (if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+    private var foregroundReady = false
 
     private var chromeServer: LocalWebIdeServer? = null
     private var lanServer: LocalWebIdeServer? = null
@@ -68,6 +75,12 @@ class WebIdeHostService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = binder
 
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        foregroundReady = startForegroundCompat("OmniCodespace Web IDE Host", "Preparing local development host")
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     /**
@@ -80,9 +93,10 @@ class WebIdeHostService : Service() {
         terminalSessionManager: TerminalSessionManager,
         preferredPort: Int = DEFAULT_PORT
     ): Boolean {
+        if (!foregroundReady) return false
         stopChromeHost()
         val workspaceRoot = File(filesDir, "workspaces/local").apply { mkdirs() }
-        val sessionHex = generateHexToken(8)
+        val sessionHex = generateHexToken(32)
         val candidatePorts = listOf(preferredPort, preferredPort + 2, preferredPort + 4, 8090)
 
         for (port in candidatePorts) {
@@ -92,6 +106,7 @@ class WebIdeHostService : Service() {
                 terminalSessionManager,
                 "127.0.0.1",
                 port,
+                "",
                 sessionHex
             )
             try {
@@ -102,15 +117,16 @@ class WebIdeHostService : Service() {
                 isChromeHostRunning = true
                 updateForegroundNotification()
                 return true
-            } catch (_: Exception) {
-                runCatching { instance.stop() }
+            } catch (error: Exception) {
+                AppDiagnosticsLogger.record(this, "WEB", "Could not start loopback Web IDE server on port $port.", error)
+                stopServer(instance)
             }
         }
         return false
     }
 
     fun stopChromeHost() {
-        runCatching { chromeServer?.stop() }
+        chromeServer?.let(::stopServer)
         chromeServer = null
         isChromeHostRunning = false
         chromeSessionHex = ""
@@ -121,10 +137,11 @@ class WebIdeHostService : Service() {
         terminalSessionManager: TerminalSessionManager,
         preferredPort: Int = DEFAULT_LAN_PORT
     ): Boolean {
+        if (!foregroundReady) return false
         stopLanHost()
         val workspaceRoot = File(filesDir, "workspaces/local").apply { mkdirs() }
         val freshPin = generateSixDigitPin()
-        val freshToken = generateHexToken(10)
+        val freshToken = generateHexToken(32)
         val candidatePorts = listOf(preferredPort, preferredPort + 2, preferredPort + 4, 8091)
 
         for (port in candidatePorts) {
@@ -134,7 +151,8 @@ class WebIdeHostService : Service() {
                 terminalSessionManager,
                 "0.0.0.0",
                 port,
-                freshPin
+                freshPin,
+                freshToken
             )
             try {
                 instance.start(0, false)
@@ -145,15 +163,16 @@ class WebIdeHostService : Service() {
                 isLanHostRunning = true
                 updateForegroundNotification()
                 return true
-            } catch (_: Exception) {
-                runCatching { instance.stop() }
+            } catch (error: Exception) {
+                AppDiagnosticsLogger.record(this, "WEB", "Could not start LAN Web IDE server on port $port.", error)
+                stopServer(instance)
             }
         }
         return false
     }
 
     fun stopLanHost() {
-        runCatching { lanServer?.stop() }
+        lanServer?.let(::stopServer)
         lanServer = null
         isLanHostRunning = false
         currentPin = ""
@@ -166,8 +185,8 @@ class WebIdeHostService : Service() {
      */
     fun refreshLanSession(): Pair<String, String> {
         currentPin = generateSixDigitPin()
-        lanSessionToken = generateHexToken(10)
-        lanServer?.updatePairingPin(currentPin)
+        lanSessionToken = generateHexToken(32)
+        lanServer?.updateCredentials(currentPin, lanSessionToken)
         updateForegroundNotification()
         return getLanUrl() to currentPin
     }
@@ -222,6 +241,15 @@ class WebIdeHostService : Service() {
         super.onDestroy()
     }
 
+    private fun stopServer(server: LocalWebIdeServer) {
+        try {
+            server.stop()
+        } catch (error: Exception) {
+            AppDiagnosticsLogger.record(this, "WEB", "Could not close the Web IDE server socket.", error)
+            Log.e("OmniWebIdeHost", "Could not stop NanoHTTPD server.", error)
+        }
+    }
+
     private fun generateSixDigitPin(): String =
         (100000 + secureRandom.nextInt(900000)).toString()
 
@@ -245,7 +273,7 @@ class WebIdeHostService : Service() {
 
         val statusParts = buildList {
             if (isChromeHostRunning) add("Chrome: 127.0.0.1:$chromePort")
-            if (isLanHostRunning) add("LAN: ${resolveDeviceLanIp()}:$lanPort (PIN $currentPin)")
+            if (isLanHostRunning) add("LAN: ${resolveDeviceLanIp()}:$lanPort (pairing required)")
         }
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -256,13 +284,50 @@ class WebIdeHostService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceTypeFlags)
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0)
+        }
+    }
+
+    private fun startForegroundCompat(title: String, body: String): Boolean {
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceTypeFlags)
+            } else {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0)
+            }
+            true
+        } catch (error: SecurityException) {
+            AppDiagnosticsLogger.record(this, "SERVICE", "Web IDE foreground service permission was denied.", error)
+            stopSelf()
+            false
+        } catch (error: IllegalStateException) {
+            AppDiagnosticsLogger.record(this, "SERVICE", "Web IDE foreground service could not start.", error)
+            stopSelf()
+            false
+        } catch (error: IllegalArgumentException) {
+            AppDiagnosticsLogger.record(this, "SERVICE", "Web IDE foreground service type is invalid.", error)
+            stopSelf()
+            false
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "OmniCodespace Web IDE Host",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 }

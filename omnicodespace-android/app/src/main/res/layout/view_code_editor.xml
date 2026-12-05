@@ -203,6 +203,19 @@
             android:textSize="10sp" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tvLargeFileWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#141414"
+        android:fontFamily="monospace"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="5dp"
+        android:text="Large file (&gt;2 MB): syntax highlighting is limited to the viewport."
+        android:textColor="#FFFFFF"
+        android:textSize="10sp"
+        android:visibility="gone" />
+
     <!-- Zero-Clutter Native Canvas + Spannable VS Code Editor (Expands Full Height When Bottom Bar Auto-Hides) -->
     <ScrollView
         android:id="@+id/editorVerticalScroll"

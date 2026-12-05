@@ -29,6 +29,10 @@ import com.omnicodespace.ide.data.toolchains.ActiveFileRunner
 import com.omnicodespace.ide.terminal.AnsiColorParser
 import com.omnicodespace.ide.terminal.TerminalSessionManager
 import com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
 
 /**
@@ -51,6 +55,14 @@ class NativeTerminalView @JvmOverloads constructor(
         val onComplete: (CommandResult) -> Unit
     )
 
+    private data class PendingTerminalLine(
+        val sessionId: String,
+        val line: String,
+        val styled: SpannableStringBuilder,
+        val isError: Boolean,
+        val exitCode: Int? = null
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabLayout: TabLayout
     private val btnNewSession: TextView
@@ -59,12 +71,18 @@ class NativeTerminalView @JvmOverloads constructor(
     private var etInput: EditText? = null
 
     private val sessionBuffers = LinkedHashMap<String, MutableList<SpannableStringBuilder>>()
+    private val sessionBufferCharacters = mutableMapOf<String, Int>()
     private val sessionOrder = mutableListOf<String>()
     private var activeSessionId: String? = null
     private var sessionManager: TerminalSessionManager? = null
     private var commandPermissionCard: LinearLayout? = null
     private var commandCapture: CommandCapture? = null
     private val maxCapturedOutput = 32_768
+    private val pendingLines = ConcurrentLinkedQueue<PendingTerminalLine>()
+    private val pendingLineCount = AtomicInteger()
+    private val droppedLineCount = AtomicLong()
+    private val flushScheduled = AtomicBoolean()
+    private val flushOutputRunnable = Runnable { flushPendingOutput() }
 
     private val commandHistory = mutableListOf<String>()
     private var historyIndex = -1
@@ -100,38 +118,41 @@ class NativeTerminalView @JvmOverloads constructor(
 
     fun spawnNewSession() {
         val manager = sessionManager ?: return
+        if (sessionOrder.size >= MAX_TERMINAL_SESSIONS) {
+            Toast.makeText(context, "Close a terminal session before creating another.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val index = sessionOrder.size + 1
         val title = "sh-$index"
 
         try {
             val session = manager.createSession(title, object : TerminalSessionManager.SessionListener {
                 override fun onOutput(sessionId: String, line: String, isError: Boolean) {
-                    val parsed = AnsiColorParser.parse(line, isError)
-                    mainHandler.post {
-                        appendLine(sessionId, parsed)
-                        onLiveOutputLine?.invoke(line)
-                        captureCommandOutput(sessionId, line)
-                        if (isError) {
-                            ActiveFileRunner.extractErrorLineNumber(line)?.let { errLine ->
-                                onErrorLineDetected?.invoke(errLine)
-                            }
-                        }
-                    }
+                    val safeLine = line.take(MAX_TERMINAL_LINE_CHARS)
+                    enqueueOutput(PendingTerminalLine(
+                        sessionId,
+                        safeLine,
+                        AnsiColorParser.parse(safeLine, isError),
+                        isError
+                    ))
                 }
 
                 override fun onSessionExited(sessionId: String, exitCode: Int) {
-                    mainHandler.post {
-                        appendLine(
-                            sessionId,
-                            AnsiColorParser.parse("[Session exited with code $exitCode]", exitCode != 0)
-                        )
-                    }
+                    val line = "[Session exited with code $exitCode]"
+                    enqueueOutput(PendingTerminalLine(
+                        sessionId,
+                        line,
+                        AnsiColorParser.parse(line, exitCode != 0),
+                        exitCode != 0,
+                        exitCode
+                    ))
                 }
             })
 
-            sessionBuffers[session.id] = mutableListOf(
+            val welcomeLine =
                 AnsiColorParser.parse("\u001B[36mOmniCodespace Linux Shell [$title] ready · /files/workspaces/local\u001B[0m", false)
-            )
+            sessionBuffers[session.id] = mutableListOf(welcomeLine)
+            sessionBufferCharacters[session.id] = welcomeLine.length
             sessionOrder.add(session.id)
 
             val tab = tabLayout.newTab().setText(title).setTag(session.id)
@@ -140,6 +161,17 @@ class NativeTerminalView @JvmOverloads constructor(
         } catch (e: Exception) {
             Toast.makeText(context, "Shell launch error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private companion object {
+        const val MAX_SCROLLBACK_LINES = 5_000
+        const val MAX_SCROLLBACK_CHARACTERS = 1_000_000
+        const val MAX_PENDING_LINES = 1_000
+        const val MAX_LINES_PER_FRAME = 400
+        const val MAX_TERMINAL_LINE_CHARS = 4_096
+        const val MAX_TERMINAL_SESSIONS = 4
+        const val MAX_COMMAND_HISTORY = 500
+        const val OUTPUT_FRAME_DELAY_MS = 16L
     }
 
     fun runCommandInActiveSession(command: String) {
@@ -172,12 +204,13 @@ class NativeTerminalView @JvmOverloads constructor(
         val sid = activeSessionId ?: return
         val trimmed = displayedCommand.trim()
         if (allowClear && trimmed == "clear") {
-            sessionBuffers[sid]?.clear()
+            clearSessionOutput(sid)
             lineAdapter.submitLines(emptyList())
             return
         }
         if (trimmed.isNotEmpty()) {
             commandHistory.add(trimmed)
+            if (commandHistory.size > MAX_COMMAND_HISTORY) commandHistory.removeAt(0)
             historyIndex = -1
         }
         appendLine(sid, AnsiColorParser.parse("\u001B[1;37m$ $displayedCommand\u001B[0m", false))
@@ -274,14 +307,85 @@ class NativeTerminalView @JvmOverloads constructor(
         recyclerView.scrollToPosition(lineAdapter.itemCount - 1)
     }
 
-    private fun appendLine(sessionId: String, styled: SpannableStringBuilder) {
+    private fun enqueueOutput(line: PendingTerminalLine) {
+        if (pendingLineCount.incrementAndGet() > MAX_PENDING_LINES) {
+            pendingLineCount.decrementAndGet()
+            droppedLineCount.incrementAndGet()
+            return
+        }
+        pendingLines.add(line)
+        scheduleOutputFlush()
+    }
+
+    private fun scheduleOutputFlush() {
+        if (flushScheduled.compareAndSet(false, true)) {
+            mainHandler.postDelayed(flushOutputRunnable, OUTPUT_FRAME_DELAY_MS)
+        }
+    }
+
+    private fun flushPendingOutput() {
+        var activeChanged = false
+        var processed = 0
+        while (processed < MAX_LINES_PER_FRAME) {
+            val event = pendingLines.poll() ?: break
+            pendingLineCount.decrementAndGet()
+            appendLine(event.sessionId, event.styled, notifyUi = false)
+            if (event.exitCode == null) {
+                onLiveOutputLine?.invoke(event.line)
+                captureCommandOutput(event.sessionId, event.line)
+                if (event.isError) {
+                    ActiveFileRunner.extractErrorLineNumber(event.line)?.let { errLine ->
+                        onErrorLineDetected?.invoke(errLine)
+                    }
+                }
+            }
+            if (event.sessionId == activeSessionId) activeChanged = true
+            processed++
+        }
+        val dropped = droppedLineCount.getAndSet(0)
+        if (dropped > 0) {
+            val sid = activeSessionId
+            if (sid != null) {
+                appendLine(
+                    sid,
+                    AnsiColorParser.parse("[Dropped $dropped terminal output line(s) under load]", true),
+                    notifyUi = false
+                )
+                activeChanged = true
+            }
+        }
+        if (activeChanged) {
+            lineAdapter.submitLines(sessionBuffers[activeSessionId] ?: emptyList())
+            recyclerView.scrollToPosition(lineAdapter.itemCount - 1)
+        }
+        flushScheduled.set(false)
+        if (pendingLines.isNotEmpty() || droppedLineCount.get() > 0) scheduleOutputFlush()
+    }
+
+    private fun appendLine(sessionId: String, styled: SpannableStringBuilder, notifyUi: Boolean = true) {
         val buffer = sessionBuffers.getOrPut(sessionId) { mutableListOf() }
         buffer.add(styled)
-        if (buffer.size > 1000) buffer.removeAt(0)
-        if (sessionId == activeSessionId) {
+        var retainedCharacters = (sessionBufferCharacters[sessionId] ?: 0) + styled.length
+        var removeCount = 0
+        while (buffer.size - removeCount > MAX_SCROLLBACK_LINES ||
+            retainedCharacters > MAX_SCROLLBACK_CHARACTERS
+        ) {
+            retainedCharacters -= buffer[removeCount].length
+            removeCount++
+        }
+        if (removeCount > 0) {
+            buffer.subList(0, removeCount).clear()
+        }
+        sessionBufferCharacters[sessionId] = retainedCharacters
+        if (notifyUi && sessionId == activeSessionId) {
             lineAdapter.submitLines(buffer)
             recyclerView.scrollToPosition(lineAdapter.itemCount - 1)
         }
+    }
+
+    private fun clearSessionOutput(sessionId: String) {
+        sessionBuffers[sessionId]?.clear()
+        sessionBufferCharacters[sessionId] = 0
     }
 
     private fun setupInputHandlers() {
@@ -382,7 +486,7 @@ class NativeTerminalView @JvmOverloads constructor(
             "Ctrl+D" -> sessionManager?.sendRawKey(sid, "\u0004")
             "Ctrl+Z" -> sessionManager?.sendRawKey(sid, "\u001A")
             "Ctrl+L" -> {
-                sessionBuffers[sid]?.clear()
+                clearSessionOutput(sid)
                 lineAdapter.submitLines(emptyList())
             }
             "Esc" -> {
@@ -444,7 +548,7 @@ class NativeTerminalView @JvmOverloads constructor(
 
         @SuppressLint("NotifyDataSetChanged")
         fun submitLines(newLines: List<SpannableStringBuilder>) {
-            items = newLines.toList()
+            items = newLines
             notifyDataSetChanged()
         }
 

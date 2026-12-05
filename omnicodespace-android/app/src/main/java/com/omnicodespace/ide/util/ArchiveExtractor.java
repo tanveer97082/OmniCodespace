@@ -1,5 +1,7 @@
 package com.omnicodespace.ide.util;
 
+import android.system.ErrnoException;
+import android.system.Os;
 import androidx.annotation.NonNull;
 
 import org.apache.commons.compress.archivers.ArchiveEntry;
@@ -21,8 +23,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Production Java streaming extractor for Official ARM64 Toolchain archives
@@ -90,33 +95,54 @@ public final class ArchiveExtractor {
     }
 
     private static int extractTar(TarArchiveInputStream tarIn, File targetDir) throws IOException {
-        String canonicalRoot = targetDir.getCanonicalPath() + File.separator;
+        Path root = targetDir.getCanonicalFile().toPath();
         byte[] buffer = new byte[BUFFER_SIZE];
         int count = 0;
+        List<File> directories = new ArrayList<>();
+        List<Integer> directoryModes = new ArrayList<>();
 
         TarArchiveEntry entry;
         while ((entry = tarIn.getNextEntry()) != null) {
-            File outFile = new File(targetDir, entry.getName());
-            String canonicalOut = outFile.getCanonicalPath();
-            if (!canonicalOut.startsWith(canonicalRoot) && !canonicalOut.equals(targetDir.getCanonicalPath())) {
+            Path archivePath = Paths.get(entry.getName());
+            if (archivePath.isAbsolute()) {
+                throw new SecurityException("Blocked archive path traversal: " + entry.getName());
+            }
+            File outFile = root.resolve(archivePath).normalize().toFile();
+            Path output = outFile.getCanonicalFile().toPath();
+            if (!output.equals(root) && !output.startsWith(root)) {
                 throw new SecurityException("Blocked archive path traversal: " + entry.getName());
             }
 
             if (entry.isDirectory()) {
-                outFile.mkdirs();
+                if (!outFile.isDirectory() && !outFile.mkdirs()) {
+                    throw new IOException("Unable to create archive directory: " + entry.getName());
+                }
+                directories.add(outFile);
+                directoryModes.add(entry.getMode());
             } else if (entry.isSymbolicLink()) {
                 File parent = outFile.getParentFile();
-                if (parent != null && !parent.exists()) parent.mkdirs();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    throw new IOException("Unable to create symlink parent for " + entry.getName());
+                }
+                Path linkTarget = Paths.get(entry.getLinkName());
+                Path resolvedTarget = linkTarget.isAbsolute()
+                        ? linkTarget
+                        : outFile.toPath().getParent().resolve(linkTarget).normalize().toAbsolutePath();
+                if (linkTarget.isAbsolute() || !resolvedTarget.startsWith(root) ||
+                        !resolvedTarget.toFile().getCanonicalFile().toPath().startsWith(root)) {
+                    throw new SecurityException("Blocked archive symlink outside target directory: " + entry.getName());
+                }
+                Files.deleteIfExists(outFile.toPath());
                 try {
-                    Path linkPath = outFile.toPath();
-                    Files.deleteIfExists(linkPath);
-                    Files.createSymbolicLink(linkPath, Path.of(entry.getLinkName()));
-                } catch (Exception ignored) {
-                    // Fallback if filesystem restricts symlink creation
+                    Os.symlink(entry.getLinkName(), outFile.getAbsolutePath());
+                } catch (ErrnoException error) {
+                    throw new IOException("Could not recreate archive symlink " + entry.getName(), error);
                 }
             } else {
                 File parent = outFile.getParentFile();
-                if (parent != null && !parent.exists()) parent.mkdirs();
+                if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                    throw new IOException("Unable to create archive parent for " + entry.getName());
+                }
 
                 try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(outFile))) {
                     int read;
@@ -125,14 +151,24 @@ public final class ArchiveExtractor {
                     }
                 }
 
-                // Restore POSIX executable bit (+x) for ARM64 binaries and shared libs
-                if ((entry.getMode() & 0111) != 0 || outFile.getParentFile() != null && outFile.getParentFile().getName().equals("bin")) {
-                    outFile.setExecutable(true, false);
-                }
+                chmod(outFile, entry.getMode());
                 count++;
             }
         }
+        for (int index = directories.size() - 1; index >= 0; index--) {
+            chmod(directories.get(index), directoryModes.get(index));
+        }
         return count;
+    }
+
+    private static void chmod(File file, int archiveMode) throws IOException {
+        int mode = archiveMode & 0777;
+        if (mode == 0) mode = 0755;
+        try {
+            Os.chmod(file.getAbsolutePath(), mode);
+        } catch (ErrnoException error) {
+            throw new IOException("Could not restore file permissions for " + file.getName(), error);
+        }
     }
 
     private static int extractArchiveStream(ArchiveInputStream<? extends ArchiveEntry> stream, File targetDir)

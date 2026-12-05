@@ -11,7 +11,9 @@ import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.ServiceCompat
 import androidx.core.app.NotificationCompat
+import com.omnicodespace.ide.data.diagnostics.AppDiagnosticsLogger
 import com.omnicodespace.ide.ui.WorkspaceActivity
 import java.io.File
 
@@ -26,18 +28,23 @@ class TerminalForegroundService : Service() {
     }
 
     private val binder = LocalBinder()
+    private val serviceTypeFlags: Int
+        get() = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+            (if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
     lateinit var sessionManager: TerminalSessionManager
         private set
+    private var foregroundReady = false
 
     override fun onCreate() {
         super.onCreate()
         val workspaceDir = File(filesDir, "workspaces/local").apply { mkdirs() }
         sessionManager = TerminalSessionManager(applicationContext, workspaceDir)
         createNotificationChannel()
-        startForegroundCompat("OmniCodespace Shell Active", "Native PTY sessions running")
+        foregroundReady = startForegroundCompat("OmniCodespace Shell Active", "Native PTY sessions running")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundReady) return START_NOT_STICKY
         if (intent?.action == ACTION_STOP_SERVICE) {
             sessionManager.shutdownAll()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -65,16 +72,27 @@ class TerminalForegroundService : Service() {
         )
     }
 
-    private fun startForegroundCompat(title: String, body: String) {
+    private fun startForegroundCompat(title: String, body: String): Boolean {
         val notification = buildNotification(title, body)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceTypeFlags)
+            } else {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, 0)
+            }
+            true
+        } catch (error: SecurityException) {
+            AppDiagnosticsLogger.record(this, "SERVICE", "Terminal foreground service permission was denied.", error)
+            stopSelf()
+            false
+        } catch (error: IllegalStateException) {
+            AppDiagnosticsLogger.record(this, "SERVICE", "Terminal foreground service could not start.", error)
+            stopSelf()
+            false
+        } catch (error: IllegalArgumentException) {
+            AppDiagnosticsLogger.record(this, "SERVICE", "Terminal foreground service type is invalid.", error)
+            stopSelf()
+            false
         }
     }
 

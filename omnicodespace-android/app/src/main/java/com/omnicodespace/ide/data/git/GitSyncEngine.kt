@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.diff.DiffFormatter
 import org.eclipse.jgit.lib.Constants
+import org.eclipse.jgit.lib.FileMode
 import org.eclipse.jgit.lib.RepositoryBuilder
 import org.eclipse.jgit.treewalk.CanonicalTreeParser
 import org.eclipse.jgit.treewalk.FileTreeIterator
@@ -14,6 +15,7 @@ import org.eclipse.jgit.transport.URIish
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 import java.io.File
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,6 +23,11 @@ data class GitFileChange(
     val relativePath: String,
     val badge: String // "M" (Modified), "U" (Untracked), "A" (Added/Staged)
 )
+
+class GitMergeConflictException(val paths: List<String>) :
+    IOException("Merge conflicts require resolution: ${paths.joinToString()}")
+
+class GitRemoteRejectedException(message: String) : IOException(message)
 
 @Singleton
 class GitSyncEngine @Inject constructor(
@@ -188,7 +195,12 @@ class GitSyncEngine @Inject constructor(
                 val res = git.pull()
                     .setCredentialsProvider(credentials())
                     .call()
-                if (res.isSuccessful) "Pull completed cleanly" else "Pull completed with conflicts"
+                val conflicts = git.status().call().conflicting.toList().sorted()
+                if (conflicts.isNotEmpty()) throw GitMergeConflictException(conflicts)
+                if (!res.isSuccessful) {
+                    throw IOException("Git pull failed${res.mergeResult?.mergeStatus?.let { ": $it" }.orEmpty()}.")
+                }
+                "Pull completed cleanly"
             }
         }
     }
@@ -205,15 +217,84 @@ class GitSyncEngine @Inject constructor(
                             .setUri(URIish(remoteUrl))
                             .call()
                     }
-                    git.push()
+                    val results = git.push()
                         .setRemote("origin")
                         .add(branch)
                         .setCredentialsProvider(creds)
                         .call()
+                    val rejected = results.flatMap { it.remoteUpdates }
+                        .filter { update ->
+                            update.status in setOf(
+                                org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD,
+                                org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED,
+                                org.eclipse.jgit.transport.RemoteRefUpdate.Status.REJECTED_OTHER_REASON
+                            )
+                        }
+                    if (rejected.isNotEmpty()) {
+                        throw GitRemoteRejectedException(
+                            rejected.joinToString { update ->
+                                "${update.remoteName}: ${update.message ?: update.status}"
+                            }
+                        )
+                    }
                 }
                 Unit
             }
         }
+
+    suspend fun getOriginUrl(workspaceDir: File): String? = withContext(Dispatchers.IO) {
+        initOrOpen(workspaceDir).use { git ->
+            git.remoteList().call().firstOrNull { it.name == "origin" }?.getURIs()?.firstOrNull()?.toString()
+        }
+    }
+
+    suspend fun getCurrentBranch(workspaceDir: File): String = withContext(Dispatchers.IO) {
+        initOrOpen(workspaceDir).use { git -> git.repository.branch ?: "main" }
+    }
+
+    suspend fun resolveConflicts(
+        workspaceDir: File,
+        paths: List<String>,
+        keepLocal: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            initOrOpen(workspaceDir).use { git ->
+                val repository = git.repository
+                val conflicts = git.status().call().conflicting
+                val selected = paths.filter { it in conflicts }
+                if (selected.isEmpty()) throw IOException("The selected merge conflicts are no longer present.")
+                val root = workspaceDir.canonicalFile
+                val dirCache = repository.readDirCache()
+                selected.forEach { path ->
+                    val target = File(root, path).canonicalFile
+                    if (!target.toPath().startsWith(root.toPath())) {
+                        throw SecurityException("Blocked conflict path outside workspace: $path")
+                    }
+                    val wantedStage = if (keepLocal) 2 else 3
+                    val entry = (0 until dirCache.entryCount)
+                        .asSequence()
+                        .map(dirCache::getEntry)
+                        .firstOrNull { it.pathString == path && it.stage == wantedStage }
+                    if (entry == null || entry.fileMode == FileMode.MISSING) {
+                        target.delete()
+                        git.rm().addFilepattern(path).call()
+                    } else {
+                        target.parentFile?.let { parent ->
+                            if (!parent.mkdirs() && !parent.isDirectory) {
+                                throw IOException("Could not create conflict directory for $path.")
+                            }
+                        }
+                        repository.open(entry.objectId).openStream().use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        if (entry.fileMode == FileMode.EXECUTABLE_FILE) target.setExecutable(true, false)
+                        git.add().addFilepattern(path).call()
+                    }
+                }
+            }
+            Unit
+        }
+    }
 
     suspend fun publishWorkspace(
         workspaceDir: File,

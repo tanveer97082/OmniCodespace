@@ -1,6 +1,9 @@
 package com.omnicodespace.ide.terminal;
 
 import android.content.Context;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -66,6 +69,7 @@ public final class TerminalSessionManager {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Map<String, TerminalSession> sessions = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, String> injectedSecrets = Collections.synchronizedMap(new LinkedHashMap<>());
+    private static final int MAX_SESSION_HISTORY = 500;
 
     public TerminalSessionManager(@NonNull Context context, @NonNull File workspaceDir) {
         this.workspaceDir = workspaceDir;
@@ -238,6 +242,9 @@ public final class TerminalSessionManager {
         if (session == null || !session.alive.get()) return;
         if (!command.trim().isEmpty()) {
             session.history.add(command);
+            if (session.history.size() > MAX_SESSION_HISTORY) {
+                session.history.remove(0);
+            }
         }
         executor.execute(() -> {
             try {
@@ -273,11 +280,74 @@ public final class TerminalSessionManager {
         TerminalSession session = sessions.remove(sessionId);
         if (session == null) return;
         session.alive.set(false);
+        terminateProcessTree(session.process);
         try {
             session.stdin.close();
         } catch (IOException ignored) {
         }
-        session.process.destroyForcibly();
+    }
+
+    private void terminateProcessTree(@NonNull Process process) {
+        Map<Long, String> processIdentities = new LinkedHashMap<>();
+        collectChildProcessIds(process.pid(), processIdentities);
+        processIdentities.put(process.pid(), readProcessStartTime(process.pid()));
+        for (Map.Entry<Long, String> entry : processIdentities.entrySet()) {
+            signalProcess(entry.getKey(), entry.getValue(), OsConstants.SIGTERM);
+        }
+        try {
+            process.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        }
+        for (Map.Entry<Long, String> entry : processIdentities.entrySet()) {
+            signalProcess(entry.getKey(), entry.getValue(), OsConstants.SIGKILL);
+        }
+        if (process.isAlive()) process.destroyForcibly();
+    }
+
+    private void collectChildProcessIds(long parentPid, @NonNull Map<Long, String> output) {
+        File childrenFile = new File("/proc/" + parentPid + "/task/" + parentPid + "/children");
+        if (!childrenFile.isFile()) return;
+        try (BufferedReader reader = new BufferedReader(new java.io.FileReader(childrenFile))) {
+            String children = reader.readLine();
+            if (children == null) return;
+            for (String value : children.trim().split("\\s+")) {
+                try {
+                    long childPid = Long.parseLong(value);
+                    if (!output.containsKey(childPid)) {
+                        output.put(childPid, readProcessStartTime(childPid));
+                        collectChildProcessIds(childPid, output);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    @Nullable
+    private String readProcessStartTime(long pid) {
+        File statFile = new File("/proc/" + pid + "/stat");
+        if (!statFile.isFile()) return null;
+        try (BufferedReader reader = new BufferedReader(new java.io.FileReader(statFile))) {
+            String stat = reader.readLine();
+            if (stat == null) return null;
+            int commandEnd = stat.lastIndexOf(')');
+            if (commandEnd < 0 || commandEnd + 2 >= stat.length()) return null;
+            String[] fields = stat.substring(commandEnd + 2).trim().split("\\s+");
+            return fields.length > 19 ? fields[19] : null;
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private void signalProcess(long pid, @Nullable String expectedStartTime, int signal) {
+        if (pid <= 0 || pid == android.os.Process.myPid()) return;
+        if (expectedStartTime == null || !expectedStartTime.equals(readProcessStartTime(pid))) return;
+        try {
+            Os.kill((int) pid, signal);
+        } catch (ErrnoException ignored) {
+        }
     }
 
     public int getActiveSessionCount() {

@@ -84,11 +84,23 @@ class CodeEditorView @JvmOverloads constructor(
     private var diagnostics: List<EditorDiagnosticMarker> = emptyList()
     private var gitChangedLines: Map<Int, String> = emptyMap()
     private val collapsedFolds = mutableSetOf<Int>()
+    private var cachedFoldableLines: Map<Int, Int>? = null
+    private var knownIdentifiers: Set<String>? = null
+    private val bracketBackgroundSpans = mutableListOf<BackgroundColorSpan>()
+    private val syntaxSpans = mutableListOf<ForegroundColorSpan>()
     private var commentPrefix = "//"
+    private var largeFileMode = false
+    private var viewportTop = 0
+    private var viewportHeight = 0
+    private var modifiedCallbackPending = false
     var onTextModified: ((String) -> Unit)? = null
     var onCursorMoved: ((Int, Int) -> Unit)? = null
 
     private val highlightRunnable = Runnable { applySyntaxHighlighting() }
+    private val modifiedRunnable = Runnable {
+        modifiedCallbackPending = false
+        onTextModified?.invoke(text?.toString().orEmpty())
+    }
 
     init {
         typeface = Typeface.MONOSPACE
@@ -110,10 +122,20 @@ class CodeEditorView @JvmOverloads constructor(
                     s.getSpans(0, s.length, CollapsedFoldForegroundSpan::class.java).forEach(s::removeSpan)
                 }
                 collapsedFolds.clear()
+                cachedFoldableLines = null
+                knownIdentifiers = null
                 errorLineNumber = -1
                 removeCallbacks(highlightRunnable)
                 postDelayed(highlightRunnable, 45L)
-                onTextModified?.invoke(s?.toString().orEmpty())
+                if ((s?.length ?: 0) >= LARGE_FILE_CHARACTER_THRESHOLD) {
+                    modifiedCallbackPending = true
+                    removeCallbacks(modifiedRunnable)
+                    postDelayed(modifiedRunnable, LARGE_FILE_CHANGE_DELAY_MS)
+                } else {
+                    removeCallbacks(modifiedRunnable)
+                    modifiedCallbackPending = false
+                    onTextModified?.invoke(s?.toString().orEmpty())
+                }
                 updateInlineSuggestion()
             }
         })
@@ -121,16 +143,65 @@ class CodeEditorView @JvmOverloads constructor(
 
     fun setCodeContent(content: String) {
         collapsedFolds.clear()
+        cachedFoldableLines = null
+        knownIdentifiers = null
+        syntaxSpans.clear()
         isApplyingSpans = true
         setText(content)
         isApplyingSpans = false
         errorLineNumber = -1
-        applySyntaxHighlighting()
+        removeCallbacks(highlightRunnable)
+        postDelayed(highlightRunnable, HIGHLIGHT_DELAY_MS)
         updateInlineSuggestion()
+    }
+
+    fun flushPendingTextChanges() {
+        if (!modifiedCallbackPending) return
+        removeCallbacks(modifiedRunnable)
+        modifiedCallbackPending = false
+        onTextModified?.invoke(text?.toString().orEmpty())
+    }
+
+    override fun onScrollChanged(left: Int, top: Int, oldLeft: Int, oldTop: Int) {
+        super.onScrollChanged(left, top, oldLeft, oldTop)
+        if (top != oldTop) scheduleViewportHighlight()
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        if (height != oldHeight) scheduleViewportHighlight()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(highlightRunnable)
+        flushPendingTextChanges()
+        super.onDetachedFromWindow()
+    }
+
+    private fun scheduleViewportHighlight() {
+        if (text.isNullOrEmpty()) return
+        removeCallbacks(highlightRunnable)
+        postDelayed(highlightRunnable, VIEWPORT_HIGHLIGHT_DELAY_MS)
+    }
+
+    fun setExternalViewport(top: Int, visibleHeight: Int) {
+        viewportTop = top.coerceAtLeast(0)
+        viewportHeight = visibleHeight.coerceAtLeast(0)
+        scheduleViewportHighlight()
     }
 
     fun setLspDiagnostics(markers: List<EditorDiagnosticMarker>) {
         diagnostics = markers
+        invalidate()
+    }
+
+    fun setLargeFileMode(enabled: Boolean) {
+        largeFileMode = enabled
+        if (enabled) {
+            cachedFoldableLines = null
+            knownIdentifiers = null
+            inlineSuggestionSuffix = null
+        }
         invalidate()
     }
 
@@ -198,7 +269,8 @@ class CodeEditorView @JvmOverloads constructor(
     fun currentLine(): Int = getActiveLineIndex() + 1
 
     fun symbolLines(): List<Pair<String, Int>> {
-        val source = text?.toString().orEmpty()
+        val editable = text ?: return
+        val source = editable.toString()
         val symbols = mutableListOf<Pair<String, Int>>()
         val regex = Regex("""^\s*(?:(?:public|private|protected|internal|static|async|export|fun|def|fn|class|interface|object|struct|enum|function)\s+)+([A-Za-z_$][\w$]*)""")
         source.lineSequence().forEachIndexed { index, line ->
@@ -398,7 +470,16 @@ class CodeEditorView @JvmOverloads constructor(
             val rightX = gutterWidthPx - (8f * density)
             val foldable = foldableLines()
             val collapsed = collapsedFoldEndLines()
-            for (line in 0 until textLayout.lineCount) {
+            val firstVisibleLine = textLayout.getLineForVertical(
+                (viewportTop - totalPaddingTop).coerceAtLeast(0)
+            )
+            val lastVisibleLine = textLayout.getLineForVertical(
+                (viewportTop + viewportHeight - totalPaddingTop).coerceAtLeast(0)
+            )
+            val firstLine = (firstVisibleLine - VIEWPORT_LINE_BUFFER).coerceAtLeast(0)
+            val lastLine = (lastVisibleLine + VIEWPORT_LINE_BUFFER)
+                .coerceAtMost(textLayout.lineCount - 1)
+            for (line in firstLine..lastLine) {
                 if (line in collapsed) continue
                 val baseline = (textLayout.getLineBaseline(line) + totalPaddingTop).toFloat()
                 val paint = if (line == activeLine) activeLineNumberPaint else lineNumberPaint
@@ -451,19 +532,23 @@ class CodeEditorView @JvmOverloads constructor(
     }
 
     private fun foldableLines(): Map<Int, Int> {
-        val source = text?.toString().orEmpty()
+        cachedFoldableLines?.let { return it }
+        val source = text ?: return emptyMap()
+        if (largeFileMode || source.length >= LARGE_FILE_CHARACTER_THRESHOLD) return emptyMap()
         val result = mutableMapOf<Int, Int>()
-        var index = 0
         var line = 0
-        while (index < source.length) {
-            if (source[index] == '{') {
-                val close = findMatchingBracket(source, index + 1)?.takeIf { source[it.second] == '}' }?.second
-                if (close != null && close > index) result[line] = close
+        val stack = mutableListOf<Pair<Int, Int>>()
+        source.forEachIndexed { index, character ->
+            when (character) {
+                '{' -> stack.add(index to line)
+                '}' -> if (stack.isNotEmpty()) {
+                    val (_, openLine) = stack.removeAt(stack.lastIndex)
+                    result[openLine] = index
+                }
             }
-            if (source[index] == '\n') line++
-            index++
+            if (character == '\n') line++
         }
-        return result
+        return result.toMap().also { cachedFoldableLines = it }
     }
 
     private fun collapsedFoldEndLines(): Set<Int> {
@@ -508,7 +593,11 @@ class CodeEditorView @JvmOverloads constructor(
     }
 
     private fun updateInlineSuggestion(cursorOffset: Int = selectionStart) {
-        val source = text?.toString().orEmpty()
+        if (largeFileMode || (text?.length ?: 0) >= LARGE_FILE_CHARACTER_THRESHOLD) {
+            inlineSuggestionSuffix = null
+            return
+        }
+        val source = text ?: return
         val cursor = cursorOffset.coerceIn(0, source.length)
         val lineStart = source.lastIndexOf('\n', cursor - 1) + 1
         val nextLine = source.indexOf('\n', cursor)
@@ -524,10 +613,12 @@ class CodeEditorView @JvmOverloads constructor(
         inlineSuggestionSuffix = if (prefix == null) {
             null
         } else {
-            Regex("[A-Za-z_$][\\w$]*")
+            val identifiers = knownIdentifiers ?: Regex("[A-Za-z_$][\\w$]*")
                 .findAll(source)
                 .map { it.value }
-                .firstOrNull { it.length > prefix.length && it.startsWith(prefix) }
+                .toSet()
+                .also { knownIdentifiers = it }
+            identifiers.firstOrNull { it.length > prefix.length && it.startsWith(prefix) }
                 ?.removePrefix(prefix)
         }
     }
@@ -536,14 +627,30 @@ class CodeEditorView @JvmOverloads constructor(
         val editable = text ?: return
         isApplyingSpans = true
         try {
-            editable.getSpans(0, editable.length, ForegroundColorSpan::class.java)
-                .forEach { editable.removeSpan(it) }
-
-            val source = editable.toString()
-            TOKEN_REGEX.findAll(source).forEach { match ->
+            syntaxSpans.forEach(editable::removeSpan)
+            syntaxSpans.clear()
+            val textLayout = layout
+            val firstVisibleLine = if (textLayout == null) 0 else {
+                textLayout.getLineForVertical((viewportTop - totalPaddingTop).coerceAtLeast(0))
+            }
+            val lastVisibleLine = if (textLayout == null) {
+                minOf(149, maxOf(0, lineCount - 1))
+            } else {
+                textLayout.getLineForVertical(
+                    (viewportTop + viewportHeight - totalPaddingTop).coerceAtLeast(0)
+                )
+            }
+            val firstLine = (firstVisibleLine - VIEWPORT_LINE_BUFFER).coerceAtLeast(0)
+            val lastLine = (lastVisibleLine + VIEWPORT_LINE_BUFFER)
+                .coerceAtMost((textLayout?.lineCount ?: lineCount) - 1)
+            val start = textLayout?.getLineStart(firstLine) ?: 0
+            val requestedEnd = textLayout?.getLineEnd(lastLine) ?: minOf(editable.length, 100_000)
+            val end = minOf(requestedEnd, start + MAX_HIGHLIGHT_CHARS).coerceAtLeast(start)
+            val visibleText = editable.subSequence(start, end)
+            TOKEN_REGEX.findAll(visibleText).forEach { match ->
                 val token = match.value
-                val start = match.range.first
-                val end = match.range.last + 1
+                val tokenStart = start + match.range.first
+                val tokenEnd = start + match.range.last + 1
 
                 val color = when {
                     token.startsWith("//") || token.startsWith("/*") || token.startsWith("#") -> COLOR_COMMENT
@@ -551,16 +658,13 @@ class CodeEditorView @JvmOverloads constructor(
                     token.startsWith("@") -> COLOR_TYPE
                     token in KEYWORDS -> COLOR_KEYWORD
                     token.first().isUpperCase() -> COLOR_TYPE
-                    end < source.length && source[end] == '(' -> COLOR_FUNCTION
+                    tokenEnd < editable.length && editable[tokenEnd] == '(' -> COLOR_FUNCTION
                     else -> COLOR_VARIABLE
                 }
 
-                editable.setSpan(
-                    ForegroundColorSpan(color),
-                    start,
-                    end,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
+                val span = ForegroundColorSpan(color)
+                editable.setSpan(span, tokenStart, tokenEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                syntaxSpans += span
             }
             updateBracketHighlight(selectionStart)
         } finally {
@@ -570,32 +674,24 @@ class CodeEditorView @JvmOverloads constructor(
 
     private fun updateBracketHighlight(cursor: Int) {
         val editable = text ?: return
-        editable.getSpans(0, editable.length, BackgroundColorSpan::class.java)
-            .forEach { editable.removeSpan(it) }
+        bracketBackgroundSpans.forEach(editable::removeSpan)
+        bracketBackgroundSpans.clear()
 
-        val pair = findMatchingBracket(editable.toString(), cursor) ?: return
-        editable.setSpan(
-            BackgroundColorSpan(COLOR_BRACKET_BG),
-            pair.first,
-            pair.first + 1,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-        editable.setSpan(
-            BackgroundColorSpan(COLOR_BRACKET_BG),
-            pair.second,
-            pair.second + 1,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
+        if (largeFileMode || editable.length >= LARGE_FILE_CHARACTER_THRESHOLD) return
+        val pair = findMatchingBracket(editable, cursor) ?: return
+        listOf(pair.first, pair.second).forEach { position ->
+            val span = BackgroundColorSpan(COLOR_BRACKET_BG)
+            editable.setSpan(span, position, position + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            bracketBackgroundSpans += span
+        }
     }
 
-    private fun findMatchingBracket(src: String, cursor: Int): Pair<Int, Int>? {
-        val pairs = mapOf('(' to ')', '{' to '}', '[' to ']', ')' to '(', '}' to '{', ']' to '[')
-        val openers = setOf('(', '{', '[')
-        for (pos in listOf(cursor, cursor - 1)) {
+    private fun findMatchingBracket(src: CharSequence, cursor: Int): Pair<Int, Int>? {
+        for (pos in intArrayOf(cursor, cursor - 1)) {
             if (pos !in src.indices) continue
             val ch = src[pos]
-            val target = pairs[ch] ?: continue
-            val dir = if (ch in openers) 1 else -1
+            val target = BRACKET_PAIRS[ch] ?: continue
+            val dir = if (ch in BRACKET_OPENERS) 1 else -1
             var depth = 0
             var i = pos
             while (i in src.indices) {
@@ -608,6 +704,12 @@ class CodeEditorView @JvmOverloads constructor(
     }
 
     companion object {
+        private const val LARGE_FILE_CHARACTER_THRESHOLD = 2 * 1024 * 1024
+        private const val LARGE_FILE_CHANGE_DELAY_MS = 250L
+        private const val VIEWPORT_LINE_BUFFER = 50
+        private const val MAX_HIGHLIGHT_CHARS = 100_000
+        private const val HIGHLIGHT_DELAY_MS = 30L
+        private const val VIEWPORT_HIGHLIGHT_DELAY_MS = 100L
         private val COLOR_KEYWORD = Color.parseColor("#569CD6")
         private val COLOR_STRING = Color.parseColor("#CE9178")
         private val COLOR_FUNCTION = Color.parseColor("#DCDCAA")
@@ -619,6 +721,11 @@ class CodeEditorView @JvmOverloads constructor(
         private val COLOR_GIT_MODIFIED = Color.parseColor("#569CD6")
         private val OPEN_TO_CLOSE = mapOf('(' to ')', '{' to '}', '[' to ']', '"' to '"', '\'' to '\'')
         private val CLOSE_CHARS = setOf(')', '}', ']', '"', '\'')
+        private val BRACKET_PAIRS = mapOf(
+            '(' to ')', '{' to '}', '[' to ']',
+            ')' to '(', '}' to '{', ']' to '['
+        )
+        private val BRACKET_OPENERS = setOf('(', '{', '[')
 
         private val KEYWORDS = setOf(
             "package", "import", "class", "interface", "object", "data", "sealed", "enum",

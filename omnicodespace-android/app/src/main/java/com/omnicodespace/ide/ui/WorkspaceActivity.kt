@@ -81,6 +81,8 @@ import com.omnicodespace.ide.data.build.BuildTargetType
 import com.omnicodespace.ide.data.build.UniversalBuilderManager
 import com.omnicodespace.ide.data.build.WorkflowValidationManager
 import com.omnicodespace.ide.data.git.GitSyncEngine
+import com.omnicodespace.ide.data.git.GitMergeConflictException
+import com.omnicodespace.ide.data.git.GitRemoteRejectedException
 import com.omnicodespace.ide.data.supabase.WorkspaceSyncRepository
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
 import com.omnicodespace.ide.data.local.AiMessageEntity
@@ -381,6 +383,8 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     }
 
     override fun onDestroy() {
+        activeCodeEditorView?.flushPendingTextChanges()
+        codeEditorView?.flushPendingTextChanges()
         mcpHostManager.shutdownAll()
         if (terminalServiceBound) {
             unbindService(terminalServiceConnection)
@@ -1271,8 +1275,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 if (!state.githubConnected) {
                     authViewModel.connectGitHubOAuth(this)
                 } else {
-                    openTerminalFloatingWindow()
-                    terminalView?.runCommandInActiveSession("git status && git push origin main")
+                    openGitSourceControlDialog()
                 }
             }
             else -> authViewModel.signInWithNativeGoogle(this)
@@ -1383,6 +1386,75 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 }
             }
         }
+        content.findViewById<View>(R.id.btnSourceControlPull).setOnClickListener {
+            lifecycleScope.launch {
+                gitSyncEngine.pull(root)
+                    .onSuccess {
+                        Toast.makeText(this@WorkspaceActivity, it, Toast.LENGTH_SHORT).show()
+                        refresh()
+                        workspaceViewModel.refreshTree()
+                    }
+                    .onFailure { error ->
+                        if (error is GitMergeConflictException) {
+                            showGitConflictResolver(root, error.paths, ::refresh)
+                        } else {
+                            diagnosticsLogger.record("GIT", "Pull failed.", error)
+                            Toast.makeText(this@WorkspaceActivity, "Pull failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+            }
+        }
+        content.findViewById<View>(R.id.btnSourceControlPush).setOnClickListener {
+            lifecycleScope.launch {
+                try {
+                    val origin = gitSyncEngine.getOriginUrl(root)
+                    if (origin == null) {
+                        Toast.makeText(this@WorkspaceActivity, "Configure an origin remote before pushing.", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    val branch = gitSyncEngine.getCurrentBranch(root)
+                    gitSyncEngine.pushToGitHub(root, origin, branch)
+                        .onSuccess {
+                            Toast.makeText(this@WorkspaceActivity, "Push completed.", Toast.LENGTH_SHORT).show()
+                            refresh()
+                        }
+                        .onFailure { error ->
+                            if (error is GitRemoteRejectedException) {
+                                lifecycleScope.launch {
+                                    gitSyncEngine.pull(root)
+                                        .onSuccess {
+                                            Toast.makeText(
+                                                this@WorkspaceActivity,
+                                                "Remote changes merged. Review and push again.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            refresh()
+                                            workspaceViewModel.refreshTree()
+                                        }
+                                        .onFailure { pullError ->
+                                            if (pullError is GitMergeConflictException) {
+                                                showGitConflictResolver(root, pullError.paths, ::refresh)
+                                            } else {
+                                                diagnosticsLogger.record("GIT", "Pull after non-fast-forward push failed.", pullError)
+                                                Toast.makeText(
+                                                    this@WorkspaceActivity,
+                                                    "Remote rejected push; pull failed: ${pullError.localizedMessage}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                }
+                            } else {
+                                diagnosticsLogger.record("GIT", "Push failed.", error)
+                                Toast.makeText(this@WorkspaceActivity, "Push failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                } catch (error: Exception) {
+                    diagnosticsLogger.record("GIT", "Could not start push.", error)
+                    Toast.makeText(this@WorkspaceActivity, "Push failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         content.findViewById<View>(R.id.btnSourceControlCommit).setOnClickListener {
             val message = EditText(this).apply {
                 hint = "Commit message"
@@ -1422,6 +1494,73 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         }
         dialog.setOnShowListener { refresh() }
         dialog.show()
+    }
+
+    private fun showGitConflictResolver(
+        root: File,
+        paths: List<String>,
+        refresh: () -> Unit
+    ) {
+        AlertDialog.Builder(this)
+            .setTitle("Resolve Git Merge Conflicts")
+            .setMessage(paths.joinToString("\n").ifBlank { "The remote update was rejected." })
+            .setPositiveButton("Keep Local") { _, _ ->
+                resolveGitConflicts(root, paths, keepLocal = true, refresh = refresh)
+            }
+            .setNegativeButton("Accept Remote") { _, _ ->
+                resolveGitConflicts(root, paths, keepLocal = false, refresh = refresh)
+            }
+            .setNeutralButton("Open Conflict Markers") { _, _ ->
+                if (paths.isEmpty()) return@setNeutralButton
+                AlertDialog.Builder(this)
+                    .setTitle("Open conflict file")
+                    .setItems(paths.toTypedArray()) { _, index ->
+                        lifecycleScope.launch {
+                            try {
+                                val rootPath = root.canonicalPath
+                                val file = File(root, paths[index]).canonicalFile
+                                if (!file.toPath().startsWith(File(rootPath).toPath())) {
+                                    throw SecurityException("Conflict file is outside the workspace.")
+                                }
+                                val content = withContext(Dispatchers.IO) { file.readText() }
+                                val existingIndex = editorViewModel.state.value.tabs
+                                    .indexOfFirst { it.filePath == file.absolutePath }
+                                if (existingIndex >= 0) {
+                                    editorViewModel.updateFileContent(file.absolutePath, content)
+                                    editorViewModel.selectTab(existingIndex)
+                                } else {
+                                    editorViewModel.openFile(file)
+                                }
+                                openEditorFloatingWindow(file)
+                            } catch (error: Exception) {
+                                diagnosticsLogger.record("GIT", "Could not open merge conflict markers.", error)
+                                Toast.makeText(this@WorkspaceActivity, "Could not open conflict file: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .show()
+    }
+
+    private fun resolveGitConflicts(root: File, paths: List<String>, keepLocal: Boolean, refresh: () -> Unit) {
+        lifecycleScope.launch {
+            gitSyncEngine.resolveConflicts(root, paths, keepLocal)
+                .onSuccess {
+                    Toast.makeText(
+                        this@WorkspaceActivity,
+                        if (keepLocal) "Kept local versions." else "Accepted remote versions.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    refresh()
+                    workspaceViewModel.refreshTree()
+                }
+                .onFailure { error ->
+                    diagnosticsLogger.record("GIT", "Conflict resolution failed.", error)
+                    Toast.makeText(this@WorkspaceActivity, "Conflict resolution failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+        }
     }
 
     private fun openSaveAsDialog() {
@@ -2052,6 +2191,8 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         val view = LayoutInflater.from(this).inflate(R.layout.view_code_editor, null)
         val editor = view.findViewById<CodeEditorView>(R.id.codeEditorView)
+        val editorScroll = view.findViewById<ScrollView>(R.id.editorVerticalScroll)
+        val largeFileWarning = view.findViewById<TextView>(R.id.tvLargeFileWarning)
         val breadcrumbPath = view.findViewById<TextView>(R.id.tvEditorBreadcrumbPath)
         val breadcrumbSymbol = view.findViewById<TextView>(R.id.tvEditorBreadcrumbSymbol)
         val codingKeyboard = view.findViewById<OmniCodingKeyboardView>(R.id.omniCodingKeyboard)
@@ -2076,7 +2217,12 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             editorFindInputView = etFind
         }
         activeCodeEditorView = editor
+        editorScroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            editor.setExternalViewport(scrollY, editorScroll.height)
+        }
+        editorScroll.post { editor.setExternalViewport(editorScroll.scrollY, editorScroll.height) }
         var breadcrumbTab: EditorTab? = null
+        var breadcrumbSymbols = emptyList<Pair<String, Int>>()
         fun updateBreadcrumb() {
             val tab = breadcrumbTab
             val path = tab?.filePath?.takeUnless { it.startsWith("untitled://") }
@@ -2089,8 +2235,12 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 }.getOrDefault(tab?.fileName.orEmpty())
             } ?: tab?.fileName.orEmpty()
             val currentLine = editor.currentLine()
-            val symbol = editor.symbolLines().lastOrNull { it.second <= currentLine }
+            val symbol = breadcrumbSymbols.lastOrNull { it.second <= currentLine }
             breadcrumbSymbol.text = symbol?.let { "${it.first} · ${it.second}" } ?: ""
+        }
+        val updateBreadcrumbSymbols = Runnable {
+            breadcrumbSymbols = if (editor.length() < LARGE_EDITOR_FILE_BYTES) editor.symbolLines() else emptyList()
+            updateBreadcrumb()
         }
         view.findViewById<View>(R.id.editorBreadcrumbBar).setOnClickListener {
             openGoToLineSymbol(editor)
@@ -2125,6 +2275,8 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         editor.onTextModified = { updated ->
             updateContent(updated)
+            editor.removeCallbacks(updateBreadcrumbSymbols)
+            editor.postDelayed(updateBreadcrumbSymbols, 250L)
         }
         editor.onCursorMoved = { start, end ->
             activeCodeEditorView = editor
@@ -2257,6 +2409,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             onClosed = {
                 editorStateJob?.cancel()
                 gitDiffJob?.cancel()
+                editor.removeCallbacks(updateBreadcrumbSymbols)
                 if (activeCodeEditorView === editor) activeCodeEditorView = codeEditorView?.takeUnless { it === editor }
                 if (codeEditorView === editor) codeEditorView = null
             }
@@ -2265,22 +2418,31 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 editorViewModel.state.collect { state ->
                     val active = filePath?.let { path -> state.tabs.firstOrNull { it.filePath == path } }
                         ?: if (filePath == null) state.activeTab else null
+                    val activeContentChanged = active != null &&
+                        (active.filePath != renderedFilePath || !TextUtils.equals(editor.text, active.content))
                     if (active == null) {
                         if (editor.text?.isNotEmpty() == true) editor.setCodeContent("")
                         editor.setLspDiagnostics(emptyList())
                         editor.setGitChangedLines(emptyMap())
+                        largeFileWarning.visibility = View.GONE
                         breadcrumbTab = null
+                        breadcrumbSymbols = emptyList()
                         updateBreadcrumb()
                         renderedFilePath = null
-                    } else if (active.filePath != renderedFilePath || editor.text?.toString() != active.content) {
+                    } else if (activeContentChanged) {
+                        val isLargeFile = isLargeEditorFile(active.content)
+                        editor.setLargeFileMode(isLargeFile)
                         editor.setCodeContent(active.content)
                         editor.setFileLanguage(active.fileName)
+                        largeFileWarning.visibility = if (isLargeFile) View.VISIBLE else View.GONE
                         editor.setSelection(
                             active.cursorStart.coerceIn(0, editor.length()),
                             active.cursorEnd.coerceIn(0, editor.length())
                         )
                         renderedFilePath = active.filePath
                         breadcrumbTab = active
+                        editor.removeCallbacks(updateBreadcrumbSymbols)
+                        editor.postDelayed(updateBreadcrumbSymbols, 250L)
                         updateBreadcrumb()
                         if (active.externalUri == null) refreshActiveEditorDiagnostics(active.filePath, editor)
                         else editor.setLspDiagnostics(emptyList())
@@ -2289,32 +2451,60 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                         breadcrumbTab = active
                         updateBreadcrumb()
                         if (state.activeTab?.filePath == active.filePath) activeCodeEditorView = editor
-                        gitDiffJob?.cancel()
-                        editor.setGitChangedLines(emptyMap())
-                        gitDiffJob = lifecycleScope.launch {
-                            delay(300)
-                            try {
-                                val rootPath = localWorkspaceManager.localWorkspaceRoot.canonicalPath
-                                val absolute = File(active.filePath).canonicalPath
-                                if (active.externalUri != null || !absolute.startsWith("$rootPath${File.separator}")) {
-                                    editor.setGitChangedLines(emptyMap())
-                                } else {
-                                    val relative = absolute.removePrefix("$rootPath${File.separator}")
-                                        .replace(File.separatorChar, '/')
-                                    editor.setGitChangedLines(gitSyncEngine.getFileLineDiff(
-                                        localWorkspaceManager.localWorkspaceRoot,
-                                        relative
-                                    ))
+                        if (activeContentChanged) {
+                            gitDiffJob?.cancel()
+                            editor.setGitChangedLines(emptyMap())
+                            if (!isLargeEditorFile(active.content)) {
+                                gitDiffJob = lifecycleScope.launch {
+                                    delay(300)
+                                    try {
+                                        val rootPath = localWorkspaceManager.localWorkspaceRoot.canonicalPath
+                                        val absolute = File(active.filePath).canonicalPath
+                                        if (active.externalUri != null || !absolute.startsWith("$rootPath${File.separator}")) {
+                                            editor.setGitChangedLines(emptyMap())
+                                        } else {
+                                            val relative = absolute.removePrefix("$rootPath${File.separator}")
+                                                .replace(File.separatorChar, '/')
+                                            editor.setGitChangedLines(gitSyncEngine.getFileLineDiff(
+                                                localWorkspaceManager.localWorkspaceRoot,
+                                                relative
+                                            ))
+                                        }
+                                    } catch (error: Exception) {
+                                        diagnosticsLogger.record("GIT", "Could not update editor diff gutter.", error)
+                                        editor.setGitChangedLines(emptyMap())
+                                    }
                                 }
-                            } catch (error: Exception) {
-                                diagnosticsLogger.record("GIT", "Could not update editor diff gutter.", error)
-                                editor.setGitChangedLines(emptyMap())
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    private fun isLargeEditorFile(content: String): Boolean {
+        var byteCount = 0
+        var index = 0
+        while (index < content.length && byteCount <= LARGE_EDITOR_FILE_BYTES) {
+            val character = content[index]
+            byteCount += when {
+                character.code <= 0x7f -> 1
+                character.code <= 0x7ff -> 2
+                Character.isHighSurrogate(character) &&
+                    index + 1 < content.length && Character.isLowSurrogate(content[index + 1]) -> {
+                    index++
+                    4
+                }
+                else -> 3
+            }
+            index++
+        }
+        return byteCount > LARGE_EDITOR_FILE_BYTES
+    }
+
+    private companion object {
+        const val LARGE_EDITOR_FILE_BYTES = 2 * 1024 * 1024
     }
 
     private fun refreshActiveEditorDiagnostics(
