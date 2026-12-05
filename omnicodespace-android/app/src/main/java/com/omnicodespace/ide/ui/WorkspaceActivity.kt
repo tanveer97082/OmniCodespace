@@ -1277,7 +1277,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                     workspaceSyncRepository.upsertWorkspaceMetadata(
                         workspaceRoot.name,
                         repository.cloneUrl,
-                        repository.default_branch
+                        repository.defaultBranch
                     ).onSuccess {
                         Toast.makeText(
                             this@WorkspaceActivity,
@@ -2084,6 +2084,21 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                         is AiStreamEvent.Token -> {
                             tvStream.append(event.delta)
                             svChat.post { svChat.fullScroll(View.FOCUS_DOWN) }
+                        }
+                        is AiStreamEvent.ThoughtStarted -> {
+                            tvStream.append("\n[Agent is thinking...]\n")
+                        }
+                        is AiStreamEvent.ThoughtCompleted -> {
+                            tvStream.append(
+                                "\n[Thought completed in ${event.elapsedMs / 1000}s]\n"
+                            )
+                        }
+                        is AiStreamEvent.ToolCall -> {
+                            tvStream.append("\n[Agent tool: ${event.name}]\n")
+                        }
+                        is AiStreamEvent.Telemetry -> {
+                            tvStatus.text = "Kaggle: ${event.usage.elapsedMs / 1000}s · " +
+                                "${"%.1f".format(event.usage.tokensPerSecond)} tk/s"
                         }
                         is AiStreamEvent.Completed -> {
                             latestCodeBlocks = event.codeBlocks
