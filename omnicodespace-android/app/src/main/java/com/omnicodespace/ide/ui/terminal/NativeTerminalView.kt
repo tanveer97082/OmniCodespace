@@ -30,8 +30,7 @@ import com.omnicodespace.ide.terminal.TerminalSessionManager
  * Custom Native Android Terminal Emulator View (XML + RecyclerView + Java TerminalSessionManager).
  * Layout stack (top to bottom):
  * 1) Terminal Header Bar (`Terminal /system/bin/sh` + session tabs)
- * 2) ANSI Output Stream RecyclerView
- * 3) Bottom Interactive Shell Prompt (`omni:local$ `)
+ * 2) ANSI Output Stream RecyclerView with an inline `omni:local$ ` prompt row
  */
 class NativeTerminalView @JvmOverloads constructor(
     context: Context,
@@ -42,7 +41,7 @@ class NativeTerminalView @JvmOverloads constructor(
     private val tabLayout: TabLayout
     private val btnNewSession: TextView
     private val recyclerView: RecyclerView
-    private val etInput: EditText
+    private var etInput: EditText? = null
 
     private val sessionBuffers = LinkedHashMap<String, MutableList<SpannableStringBuilder>>()
     private val sessionOrder = mutableListOf<String>()
@@ -66,8 +65,6 @@ class NativeTerminalView @JvmOverloads constructor(
         tabLayout = findViewById(R.id.terminalTabLayout)
         btnNewSession = findViewById(R.id.btnNewTerminalSession)
         recyclerView = findViewById(R.id.rvTerminalOutput)
-        etInput = findViewById(R.id.etTerminalInput)
-
         recyclerView.layoutManager = LinearLayoutManager(context).apply {
             stackFromEnd = false
         }
@@ -203,9 +200,7 @@ class NativeTerminalView @JvmOverloads constructor(
         historyIndex = -1
         val lines = sessionBuffers[sessionId] ?: mutableListOf()
         lineAdapter.submitLines(lines)
-        if (lines.isNotEmpty()) {
-            recyclerView.scrollToPosition(lines.lastIndex)
-        }
+        recyclerView.scrollToPosition(lineAdapter.itemCount - 1)
     }
 
     private fun appendLine(sessionId: String, styled: SpannableStringBuilder) {
@@ -214,7 +209,7 @@ class NativeTerminalView @JvmOverloads constructor(
         if (buffer.size > 1000) buffer.removeAt(0)
         if (sessionId == activeSessionId) {
             lineAdapter.submitLines(buffer)
-            recyclerView.scrollToPosition(buffer.lastIndex)
+            recyclerView.scrollToPosition(lineAdapter.itemCount - 1)
         }
     }
 
@@ -230,10 +225,14 @@ class NativeTerminalView @JvmOverloads constructor(
             override fun onTabReselected(tab: TabLayout.Tab) = Unit
         })
 
-        etInput.setOnEditorActionListener { _, actionId, _ ->
+    }
+
+    private fun setupPromptInput(input: EditText) {
+        etInput = input
+        input.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                val cmd = etInput.text?.toString().orEmpty()
-                etInput.setText("")
+                val cmd = input.text?.toString().orEmpty()
+                input.setText("")
                 if (cmd.isNotBlank()) runCommandInActiveSession(cmd)
                 true
             } else {
@@ -262,9 +261,10 @@ class NativeTerminalView @JvmOverloads constructor(
 
     private fun handleVirtualKey(label: String) {
         val sid = activeSessionId ?: return
+        val input = etInput ?: return
         when (label) {
             "Ctrl+C" -> {
-                etInput.setText("")
+                input.setText("")
                 sessionManager?.sendRawKey(sid, "\u0003")
                 appendLine(sid, AnsiColorParser.parse("^C", true))
             }
@@ -275,15 +275,15 @@ class NativeTerminalView @JvmOverloads constructor(
                 lineAdapter.submitLines(emptyList())
             }
             "Esc" -> {
-                etInput.setText("")
+                input.setText("")
                 sessionManager?.sendRawKey(sid, "\u001B")
             }
             "Tab" -> sessionManager?.sendRawKey(sid, "\t")
             "Up" -> {
                 if (commandHistory.isNotEmpty()) {
                     historyIndex = if (historyIndex == -1) commandHistory.lastIndex else (historyIndex - 1).coerceAtLeast(0)
-                    etInput.setText(commandHistory[historyIndex])
-                    etInput.setSelection(etInput.text?.length ?: 0)
+                    input.setText(commandHistory[historyIndex])
+                    input.setSelection(input.text?.length ?: 0)
                 } else {
                     sessionManager?.sendRawKey(sid, "\u001B[A")
                 }
@@ -292,26 +292,26 @@ class NativeTerminalView @JvmOverloads constructor(
                 if (historyIndex != -1) {
                     if (historyIndex >= commandHistory.lastIndex) {
                         historyIndex = -1
-                        etInput.setText("")
+                        input.setText("")
                     } else {
                         historyIndex++
-                        etInput.setText(commandHistory[historyIndex])
-                        etInput.setSelection(etInput.text?.length ?: 0)
+                        input.setText(commandHistory[historyIndex])
+                        input.setSelection(input.text?.length ?: 0)
                     }
                 } else {
                     sessionManager?.sendRawKey(sid, "\u001B[B")
                 }
             }
             "Left" -> {
-                val pos = (etInput.selectionStart - 1).coerceAtLeast(0)
-                etInput.setSelection(pos)
+                val pos = (input.selectionStart - 1).coerceAtLeast(0)
+                input.setSelection(pos)
             }
             "Right" -> {
-                val pos = (etInput.selectionStart + 1).coerceAtMost(etInput.text?.length ?: 0)
-                etInput.setSelection(pos)
+                val pos = (input.selectionStart + 1).coerceAtMost(input.text?.length ?: 0)
+                input.setSelection(pos)
             }
-            "Home" -> etInput.setSelection(0)
-            "End" -> etInput.setSelection(etInput.text?.length ?: 0)
+            "Home" -> input.setSelection(0)
+            "End" -> input.setSelection(input.text?.length ?: 0)
             "|", "/", "-", "~" -> insertIntoInput(label)
             "&&" -> insertIntoInput(" && ")
             "Run Gradle Check" -> runCommandInActiveSession("./gradlew assembleDebug")
@@ -319,12 +319,15 @@ class NativeTerminalView @JvmOverloads constructor(
     }
 
     private fun insertIntoInput(token: String) {
-        val pos = etInput.selectionStart.coerceAtLeast(0)
-        etInput.text?.insert(pos, token)
-        etInput.requestFocus()
+        val input = etInput ?: return
+        val pos = input.selectionStart.coerceAtLeast(0)
+        input.text?.insert(pos, token)
+        input.requestFocus()
     }
 
-    private inner class TerminalLineAdapter : RecyclerView.Adapter<TerminalLineAdapter.LineVH>() {
+    private inner class TerminalLineAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private val viewTypeOutput = 0
+        private val viewTypePrompt = 1
         private var items: List<SpannableStringBuilder> = emptyList()
         private var currentSp = fontSizeSp
 
@@ -340,26 +343,39 @@ class NativeTerminalView @JvmOverloads constructor(
             notifyDataSetChanged()
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LineVH {
-            val tv = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_terminal_line, parent, false) as TextView
-            return LineVH(tv)
-        }
+        override fun getItemViewType(position: Int): Int =
+            if (position == items.size) viewTypePrompt else viewTypeOutput
 
-        override fun onBindViewHolder(holder: LineVH, position: Int) {
-            val line = items[position]
-            holder.textView.text = line
-            holder.textView.textSize = currentSp
-            holder.textView.setOnLongClickListener {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("terminal_line", line.toString()))
-                Toast.makeText(context, "Copied terminal line", Toast.LENGTH_SHORT).show()
-                true
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val inflater = LayoutInflater.from(parent.context)
+            return if (viewType == viewTypePrompt) {
+                val row = inflater.inflate(R.layout.item_terminal_prompt, parent, false)
+                val input = row.findViewById<EditText>(R.id.etTerminalInput)
+                setupPromptInput(input)
+                PromptVH(row)
+            } else {
+                val tv = inflater.inflate(R.layout.item_terminal_line, parent, false) as TextView
+                LineVH(tv)
             }
         }
 
-        override fun getItemCount(): Int = items.size
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            if (holder is LineVH) {
+                val line = items[position]
+                holder.textView.text = line
+                holder.textView.textSize = currentSp
+                holder.textView.setOnLongClickListener {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("terminal_line", line.toString()))
+                    Toast.makeText(context, "Copied terminal line", Toast.LENGTH_SHORT).show()
+                    true
+                }
+            }
+        }
+
+        override fun getItemCount(): Int = items.size + 1
 
         inner class LineVH(val textView: TextView) : RecyclerView.ViewHolder(textView)
+        inner class PromptVH(itemView: View) : RecyclerView.ViewHolder(itemView)
     }
 }

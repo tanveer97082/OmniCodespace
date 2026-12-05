@@ -85,6 +85,7 @@
         </LinearLayout>
 
         <View
+            android:id="@+id/windowTitleDivider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/omni_divider_gray" />

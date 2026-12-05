@@ -49,10 +49,22 @@
         android:textSize="10sp" />
 
     <TextView
+        android:id="@+id/btnPreviewTemplate"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_window_unfocused"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:text="Preview Output"
+        android:textColor="@color/omni_pure_white"
+        android:textSize="11sp" />
+
+    <TextView
         android:id="@+id/btnScaffoldTemplate"
         android:layout_width="match_parent"
         android:layout_height="36dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="5dp"
         android:background="@drawable/bg_white_button"
         android:fontFamily="monospace"
         android:gravity="center"

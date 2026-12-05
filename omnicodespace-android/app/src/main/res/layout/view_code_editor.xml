@@ -43,8 +43,34 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:paddingHorizontal="6dp"
-                android:text="0"
+                android:text="0/0"
                 android:textColor="@color/omni_muted_text"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnFindCase"
+                android:layout_width="30dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:contentDescription="Toggle case sensitivity"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="Aa"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/btnFindRegex"
+                android:layout_width="30dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:contentDescription="Toggle regular expressions"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text=".*"
+                android:textColor="@color/omni_pure_white"
                 android:textSize="10sp" />
 
             <TextView
@@ -205,4 +231,10 @@
                 android:paddingHorizontal="4dp" />
         </HorizontalScrollView>
     </LinearLayout>
+
+    <com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
+        android:id="@+id/omniCodingKeyboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
 </LinearLayout>

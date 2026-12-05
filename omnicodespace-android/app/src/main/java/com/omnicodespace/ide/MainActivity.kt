@@ -1,6 +1,7 @@
 package com.omnicodespace.ide
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -11,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.lifecycleScope
 import com.omnicodespace.ide.ui.WorkspaceActivity
 import com.omnicodespace.ide.ui.auth.AuthUiState
@@ -32,6 +34,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableImmersiveFullscreen()
         setContentView(R.layout.activity_login)
+        applyImeInsets(findViewById(android.R.id.content))
         handleOAuthDeepLink(intent)
 
         val btnGoogle = findViewById<Button>(R.id.btnContinueGoogle)
@@ -90,10 +93,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun enableImmersiveFullscreen() {
+        window.decorView.setBackgroundColor(Color.BLACK)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun applyImeInsets(root: View) {
+        val initialLeft = root.paddingLeft
+        val initialTop = root.paddingTop
+        val initialRight = root.paddingRight
+        val initialBottom = root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            view.setPadding(
+                initialLeft,
+                initialTop,
+                initialRight,
+                initialBottom + insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 }

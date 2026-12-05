@@ -1,6 +1,7 @@
 package com.omnicodespace.ide.ui
 
 import android.content.ComponentName
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -11,16 +12,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -36,6 +41,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -45,6 +51,7 @@ import androidx.core.view.GravityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.ViewCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -67,6 +74,7 @@ import com.omnicodespace.ide.data.brain.CodebaseIndexer
 import com.omnicodespace.ide.data.build.BuildTargetType
 import com.omnicodespace.ide.data.build.UniversalBuilderManager
 import com.omnicodespace.ide.data.build.WorkflowValidationManager
+import com.omnicodespace.ide.data.git.GitSyncEngine
 import com.omnicodespace.ide.data.supabase.WorkspaceSyncRepository
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
 import com.omnicodespace.ide.data.local.ToolchainDao
@@ -89,6 +97,7 @@ import com.omnicodespace.ide.ui.auth.AuthUiState
 import com.omnicodespace.ide.ui.auth.AuthViewModel
 import com.omnicodespace.ide.ui.editor.CodeEditorView
 import com.omnicodespace.ide.ui.editor.EditorViewModel
+import com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
 import com.omnicodespace.ide.ui.explorer.ExplorerAdapter
 import com.omnicodespace.ide.ui.explorer.WorkspaceViewModel
 import com.omnicodespace.ide.ui.secrets.SecretsAdapter
@@ -107,8 +116,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import javax.inject.Inject
-import kotlin.math.abs
 
 /**
  * Phase 4 Pure Native Android XML + Kotlin + Java Multi-Window Workspace Activity.
@@ -129,6 +139,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     @Inject lateinit var secretsVaultManager: SecretsVaultManager
     @Inject lateinit var templateRepository: TemplateRepository
     @Inject lateinit var localWorkspaceManager: LocalWorkspaceManager
+    @Inject lateinit var gitSyncEngine: GitSyncEngine
     @Inject lateinit var toolchainDao: ToolchainDao
     @Inject lateinit var codebaseIndexer: CodebaseIndexer
     @Inject lateinit var lspDiagnosticManager: LspDiagnosticManager
@@ -151,8 +162,9 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private var editorReplaceRowView: View? = null
     private var editorFindInputView: EditText? = null
     private var isTerminalVisible: Boolean = true
-    private var isEditorFocused: Boolean = false
     private var terminalView: NativeTerminalView? = null
+    private var codingKeyboardView: OmniCodingKeyboardView? = null
+    private var isCodingKeyboardVisible = false
     private var floatingAiWorkerView: FloatingAiWorkerView? = null
     private var pendingAiTerminalCommand: String? = null
     private var allowAiTerminalCommandsForSession = false
@@ -160,6 +172,43 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private var outputBodyView: TextView? = null
     private var latestShadowReport: ShadowStageReport? = null
     private var latestBuildArtifact: File? = null
+    private var savePickerDirectory: File? = null
+    private var pendingExternalSaveName: String? = null
+
+    private val importFilesLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            importDocuments(uris)
+        }
+    private val importFolderLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let(::importDocumentTree)
+        }
+    private val saveToExternalFolderLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    val fileName = pendingExternalSaveName.orEmpty()
+                    if (fileName.isNotBlank()) {
+                        editorViewModel.saveActiveAs(uri, fileName)
+                        Toast.makeText(this, "Saving $fileName to selected folder", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (error: SecurityException) {
+                    Toast.makeText(
+                        this,
+                        "Could not keep access to the selected folder: ${error.localizedMessage}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    private val exportZipLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            if (uri != null) exportWorkspaceZip(uri)
+        }
 
     private var terminalService: TerminalForegroundService? = null
     private var terminalServiceBound = false
@@ -202,6 +251,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         setContentView(R.layout.activity_workspace)
 
         drawerLayout = findViewById(R.id.workspaceDrawerLayout)
+        applyImeInsets(drawerLayout)
         val floatingRoot = findViewById<FrameLayout>(R.id.floatingWindowContainer)
         val taskDock = findViewById<LinearLayout>(R.id.taskDockContainer)
         btnOverflowMenu = findViewById(R.id.btnOverflowMenu)
@@ -211,6 +261,18 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         startAndBindServices()
         setupTopBarActions()
         setupExplorerDrawer()
+
+        lifecycleScope.launch {
+            editorViewModel.saveErrors.collect { message ->
+                Toast.makeText(this@WorkspaceActivity, "Save failed: $message", Toast.LENGTH_LONG).show()
+            }
+        }
+        lifecycleScope.launch {
+            editorViewModel.saveCompleted.collect { fileName ->
+                workspaceViewModel.refreshTree()
+                Toast.makeText(this@WorkspaceActivity, "Saved $fileName", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         // Background initial whole-repo symbol indexing + LSP scan
         lifecycleScope.launch {
@@ -257,8 +319,18 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     }
 
     private fun updateEditorSymbolBarVisibility() {
-        val showBar = isTerminalVisible || isEditorFocused
+        val showBar = isTerminalVisible || isCodingKeyboardVisible
         editorSymbolBarView?.visibility = if (showBar) View.VISIBLE else View.GONE
+    }
+
+    private fun setCodingKeyboardVisible(visible: Boolean) {
+        isCodingKeyboardVisible = visible
+        codingKeyboardView?.visibility = if (visible) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.btnTopToggleCodingKeyboard)?.apply {
+            setBackgroundResource(if (visible) R.drawable.bg_white_button else R.drawable.bg_window_unfocused)
+            setTextColor(getColor(if (visible) R.color.omni_pitch_black else R.color.omni_pure_white))
+        }
+        updateEditorSymbolBarVisibility()
     }
 
     private fun openInlineEditorFind(withReplace: Boolean) {
@@ -270,24 +342,25 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     }
 
     private fun saveActiveEditorFileWithLsp() {
+        val active = editorViewModel.state.value.activeTab ?: return
         editorViewModel.saveActiveFile()
-        workspaceViewModel.refreshTree()
-        val activePath = editorViewModel.state.value.activeTab?.filePath
-        if (activePath != null) {
+        if (active.externalUri == null) {
+            workspaceViewModel.refreshTree()
             lifecycleScope.launch {
                 lspDiagnosticManager.analyzeSingleFile(
                     localWorkspaceManager.localWorkspaceRoot,
-                    File(activePath)
+                    File(active.filePath)
                 )
                 refreshActiveEditorDiagnostics()
             }
         }
-        Toast.makeText(this, "Saved active file", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Saving ${active.fileName}", Toast.LENGTH_SHORT).show()
     }
 
     private fun setupTopBarActions() {
         val btnTopSave = findViewById<TextView>(R.id.btnTopSaveFile)
         val btnTopTerminal = findViewById<TextView>(R.id.btnTopToggleTerminal)
+        val btnTopCodingKeyboard = findViewById<TextView>(R.id.btnTopToggleCodingKeyboard)
         val btnTopUndo = findViewById<TextView>(R.id.btnTopUndo)
         val btnTopRedo = findViewById<TextView>(R.id.btnTopRedo)
         btnTopTerminal.setBackgroundResource(R.drawable.bg_terminal_toggle_active)
@@ -303,7 +376,13 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         // 3) Top Bar Save File Button
         btnTopSave.setOnClickListener {
-            if (editorViewModel.state.value.activeTab != null) {
+            val active = editorViewModel.state.value.activeTab
+            if (active == null) {
+                editorViewModel.newUntitledFile()
+                openSaveAsDialog()
+            } else if (active.isUntitled) {
+                openSaveAsDialog()
+            } else {
                 saveActiveEditorFileWithLsp()
             }
         }
@@ -332,6 +411,20 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 windowManager.focusWindow(termWin)
             }
             updateEditorSymbolBarVisibility()
+        }
+
+        btnTopCodingKeyboard.setOnClickListener {
+            openEditorFloatingWindow()
+            val keyboard = codingKeyboardView
+            if (keyboard == null) {
+                Toast.makeText(this, "Open the editor before using the coding keyboard.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            setCodingKeyboardVisible(!isCodingKeyboardVisible)
+            if (isCodingKeyboardVisible) {
+                codeEditorView?.requestFocus()
+                WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+            }
         }
 
         // 5) Undo (↶) & Redo (↷) between Terminal and ⋮
@@ -419,61 +512,12 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         }
 
         // Draggable Edge-Snapping Floating AI Pill [AI Worker ✦]
-        setupDraggableAiBubble()
+        setupAiWorkerButton()
     }
 
-    private fun setupDraggableAiBubble() {
+    private fun setupAiWorkerButton() {
         val bubble = findViewById<View>(R.id.btnFloatingAiBubble) ?: return
-        val density = resources.displayMetrics.density
-        var dX = 0f
-        var dY = 0f
-        var downRawX = 0f
-        var downRawY = 0f
-        var moved = false
-
-        bubble.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    dX = v.x - event.rawX
-                    dY = v.y - event.rawY
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.rawX - downRawX) > 10f || abs(event.rawY - downRawY) > 10f) {
-                        moved = true
-                        val parent = v.parent as? View
-                        val maxX = ((parent?.width ?: 0) - v.width).coerceAtLeast(0).toFloat()
-                        val maxY = ((parent?.height ?: 0) - v.height).coerceAtLeast(0).toFloat()
-                        v.x = (event.rawX + dX).coerceIn(0f, maxX)
-                        v.y = (event.rawY + dY).coerceIn(0f, maxY)
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        v.performClick()
-                        openFloatingAiWorkerWindow()
-                    } else {
-                        // Smooth snap-to-edge behavior so pill never blocks typing
-                        val parent = v.parent as? View
-                        val parentW = parent?.width ?: 0
-                        val marginPx = 10f * density
-                        val snapLeft = (v.x + v.width / 2f) < (parentW / 2f)
-                        val targetX = if (snapLeft) {
-                            marginPx
-                        } else {
-                            (parentW - v.width - marginPx).coerceAtLeast(marginPx)
-                        }
-                        v.animate().x(targetX).setDuration(180L).start()
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
+        bubble.setOnClickListener { openFloatingAiWorkerWindow() }
     }
 
     /**
@@ -502,6 +546,11 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         }
 
         // 1. EDITOR TOOLS
+        menuView.findViewById<View>(R.id.menuSaveAs).setOnClickListener {
+            popup.dismiss()
+            if (editorViewModel.state.value.activeTab == null) editorViewModel.newUntitledFile()
+            openSaveAsDialog()
+        }
         menuView.findViewById<View>(R.id.menuFindInFile).setOnClickListener {
             popup.dismiss()
             openInlineEditorFind(withReplace = false)
@@ -793,33 +842,628 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         }
     }
 
+    private fun openSaveAsDialog() {
+        val active = editorViewModel.state.value.activeTab ?: run {
+            editorViewModel.newUntitledFile()
+            editorViewModel.state.value.activeTab
+        } ?: return
+        val root = localWorkspaceManager.localWorkspaceRoot
+        val content = LayoutInflater.from(this).inflate(R.layout.layout_save_file_dialog, null)
+        val pathLabel = content.findViewById<TextView>(R.id.tvSavePickerPath)
+        val folderList = content.findViewById<LinearLayout>(R.id.llSavePickerFolders)
+        val fileName = content.findViewById<EditText>(R.id.etSaveFileName)
+        val saveDialog = AlertDialog.Builder(this)
+            .setTitle("Save As")
+            .setView(content)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create()
+
+        fun showFolders(directory: File) {
+            savePickerDirectory = directory
+            pathLabel.text = directory.absolutePath
+            folderList.removeAllViews()
+            val folders = buildList {
+                if (directory != root) directory.parentFile?.let(::add)
+                addAll(
+                    directory.listFiles()
+                        ?.filter { it.isDirectory && it.canonicalPath.startsWith("${root.canonicalPath}${File.separator}") }
+                        ?.sortedBy { it.name.lowercase() }
+                        .orEmpty()
+                )
+            }
+            folders.forEach { folder ->
+                val isParent = folder == directory.parentFile
+                val row = TextView(this).apply {
+                    text = if (isParent) "↑ .." else "▸ ${folder.name}/"
+                    textSize = 12f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(getColor(R.color.omni_pure_white))
+                    setPadding(12, 12, 12, 12)
+                    setOnClickListener { showFolders(folder) }
+                }
+                folderList.addView(row)
+            }
+        }
+
+        fileName.setText(active.fileName.takeUnless { it == "Untitled" }.orEmpty())
+        content.findViewById<View>(R.id.btnSaveExternalFolder).setOnClickListener {
+            val name = fileName.text?.toString()?.trim().orEmpty()
+            if (name.isBlank() || name.contains('/') || name.contains('\\')) {
+                fileName.error = "Enter a valid file name first."
+                return@setOnClickListener
+            }
+            pendingExternalSaveName = name
+            saveToExternalFolderLauncher.launch(null)
+        }
+        saveDialog.setOnShowListener {
+            saveDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = fileName.text?.toString()?.trim().orEmpty()
+                if (name.isBlank() || name == "." || name == ".." ||
+                    name.contains('/') || name.contains('\\')
+                ) {
+                    fileName.error = "Enter a valid file name."
+                    return@setOnClickListener
+                }
+                val directory = savePickerDirectory ?: root
+                val destination = File(directory, name)
+                if (!destination.canonicalPath.startsWith("${root.canonicalPath}${File.separator}")) {
+                    fileName.error = "Choose a location inside the workspace."
+                    return@setOnClickListener
+                }
+                editorViewModel.saveActiveAs(destination)
+                saveDialog.dismiss()
+                Toast.makeText(this, "Saving $name", Toast.LENGTH_SHORT).show()
+            }
+        }
+        saveDialog.show()
+        showFolders(root)
+    }
+
+    private fun importDocuments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        lifecycleScope.launch {
+            try {
+                val importedFiles = withContext(Dispatchers.IO) {
+                    var count = 0
+                    uris.forEach { uri ->
+                        val name = queryDisplayName(uri)
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            if (name.endsWith(".zip", ignoreCase = true)) {
+                                count += com.omnicodespace.ide.util.ZipArchiveHelper.importZipToDirectory(
+                                    input,
+                                    localWorkspaceManager.localWorkspaceRoot
+                                )
+                            } else {
+                                val safeName = name.substringAfterLast('/').substringAfterLast('\\')
+                                require(safeName.isNotBlank() && safeName != "." && safeName != "..") {
+                                    "The selected file has an invalid name."
+                                }
+                                val destination = uniqueImportFile(safeName)
+                                FileOutputStream(destination).use { output -> input.copyTo(output) }
+                                count++
+                            }
+                        } ?: throw IOException("Unable to read the selected document.")
+                    }
+                    count
+                }
+                workspaceViewModel.refreshTree()
+                Toast.makeText(this@WorkspaceActivity, "Imported $importedFiles file(s)", Toast.LENGTH_SHORT).show()
+            } catch (error: IOException) {
+                Toast.makeText(this@WorkspaceActivity, "Import failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: SecurityException) {
+                Toast.makeText(this@WorkspaceActivity, "Import permission failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Toast.makeText(this@WorkspaceActivity, "Import failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalStateException) {
+                Toast.makeText(this@WorkspaceActivity, "Import failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun importDocumentTree(treeUri: Uri) {
+        lifecycleScope.launch {
+            try {
+                contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val copied = withContext(Dispatchers.IO) {
+                    copyDocumentTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri), "")
+                }
+                workspaceViewModel.refreshTree()
+                Toast.makeText(this@WorkspaceActivity, "Imported $copied file(s)", Toast.LENGTH_SHORT).show()
+            } catch (error: IOException) {
+                Toast.makeText(this@WorkspaceActivity, "Folder import failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: SecurityException) {
+                Toast.makeText(this@WorkspaceActivity, "Folder access failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalArgumentException) {
+                Toast.makeText(this@WorkspaceActivity, "Folder import failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: IllegalStateException) {
+                Toast.makeText(this@WorkspaceActivity, "Folder import failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun copyDocumentTree(treeUri: Uri, parentId: String, relativeParent: String): Int {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        var copied = 0
+        contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val documentId = cursor.getString(0)
+                val name = cursor.getString(1).orEmpty().replace('/', '_').replace('\\', '_')
+                val mime = cursor.getString(2)
+                if (name.isBlank() || name == "." || name == "..") continue
+                val relativePath = if (relativeParent.isBlank()) name else "$relativeParent/$name"
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    workspaceImportDestination(relativePath).mkdirs()
+                    copied += copyDocumentTree(treeUri, documentId, relativePath)
+                } else {
+                    val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+                    contentResolver.openInputStream(documentUri)?.use { input ->
+                        val destination = workspaceImportDestination(relativePath)
+                        destination.parentFile?.mkdirs()
+                        FileOutputStream(destination).use { output -> input.copyTo(output) }
+                        copied++
+                    } ?: throw IOException("Unable to read $name from the selected folder.")
+                }
+            }
+        } ?: error("Unable to read the selected folder.")
+        return copied
+    }
+
+    private fun workspaceImportDestination(relativePath: String): File {
+        val root = localWorkspaceManager.localWorkspaceRoot.canonicalFile
+        val destination = File(root, relativePath).canonicalFile
+        require(destination.path.startsWith("${root.path}${File.separator}")) {
+            "The selected folder contains an unsafe path."
+        }
+        return destination
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) return cursor.getString(0).orEmpty()
+        }
+        return uri.lastPathSegment?.substringAfterLast(':') ?: "imported-file"
+    }
+
+    private fun uniqueImportFile(name: String): File {
+        val root = localWorkspaceManager.localWorkspaceRoot
+        val original = File(root, name)
+        if (!original.exists()) return original
+        val extension = original.extension.takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+        val base = original.name.removeSuffix(extension)
+        var index = 1
+        while (File(root, "$base-$index$extension").exists()) index++
+        return File(root, "$base-$index$extension")
+    }
+
+    private fun exportWorkspaceZip(destination: Uri?) {
+        lifecycleScope.launch {
+            try {
+                val archive = withContext(Dispatchers.IO) {
+                    val zip = localWorkspaceManager.exportWorkspaceZip()
+                    if (destination != null) {
+                        contentResolver.openOutputStream(destination)?.use { output ->
+                            zip.inputStream().use { input -> input.copyTo(output) }
+                        } ?: throw IOException("Unable to write the ZIP to the selected location.")
+                    }
+                    zip
+                }
+                if (destination == null) {
+                    val uri = FileProvider.getUriForFile(
+                        this@WorkspaceActivity,
+                        "${BuildConfig.APPLICATION_ID}.fileprovider",
+                        archive
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Share workspace ZIP"))
+                } else {
+                    Toast.makeText(this@WorkspaceActivity, "Workspace ZIP exported", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: IOException) {
+                Toast.makeText(this@WorkspaceActivity, "Export failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: SecurityException) {
+                Toast.makeText(this@WorkspaceActivity, "Export permission failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+            } catch (error: ActivityNotFoundException) {
+                Toast.makeText(this@WorkspaceActivity, "No app can share the ZIP archive.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openLivePreview() {
+        val active = editorViewModel.state.value.activeTab
+        val relativePath = active?.takeIf {
+            it.externalUri == null &&
+                it.fileName.substringAfterLast('.', "").lowercase() in setOf("html", "htm", "css", "js")
+        }?.let {
+            File(it.filePath).canonicalPath
+                .removePrefix(localWorkspaceManager.localWorkspaceRoot.canonicalPath)
+                .trimStart(File.separatorChar)
+                .replace(File.separatorChar, '/')
+        }
+        if (relativePath == null) {
+            Toast.makeText(this, "Select an HTML, CSS, or JavaScript workspace file first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val service = webHostService
+        val sessionManager = terminalService?.sessionManager
+        if (service == null || sessionManager == null) {
+            Toast.makeText(this, "The localhost web host is not ready yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!service.isChromeHostRunning && !service.startChromeHost(sessionManager)) {
+            Toast.makeText(this, "Unable to start the localhost web preview.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val url = "http://127.0.0.1:${service.chromePort}/preview/$relativePath"
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (error: ActivityNotFoundException) {
+            Toast.makeText(
+                this,
+                "No browser is available to open the preview: ${error.localizedMessage}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun openCloneRepositoryDialog() {
+        val state = authViewModel.uiState.value
+        if (state is AuthUiState.Authenticated && state.githubConnected) {
+            lifecycleScope.launch {
+                workspaceSyncRepository.fetchGitHubRepositories()
+                    .onSuccess { repositories ->
+                        val names = repositories.map { it.fullName }.toTypedArray()
+                        if (names.isEmpty()) {
+                            showCloneUrlDialog()
+                        } else {
+                            AlertDialog.Builder(this@WorkspaceActivity)
+                                .setTitle("Clone a GitHub repository")
+                                .setItems(names) { _, index ->
+                                    cloneRepository(repositories[index].cloneUrl, repositories[index].name)
+                                }
+                                .setNegativeButton("Clone public URL…") { _, _ -> showCloneUrlDialog() }
+                                .show()
+                        }
+                    }
+                    .onFailure { error ->
+                        Toast.makeText(
+                            this@WorkspaceActivity,
+                            "Could not load GitHub repositories: ${error.localizedMessage}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+            }
+        } else {
+            showCloneUrlDialog()
+        }
+    }
+
+    private fun openGitHubPublishDialog() {
+        when (val state = authViewModel.uiState.value) {
+            is AuthUiState.Authenticated -> {
+                if (!state.githubConnected) {
+                    authViewModel.connectGitHubOAuth(this)
+                    return
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Publish workspace to GitHub")
+                    .setItems(arrayOf("Link existing repository…", "Create new repository…")) { _, choice ->
+                        if (choice == 0) selectGitHubRepositoryForPublish()
+                        else showCreateGitHubRepositoryDialog()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            else -> authViewModel.signInWithNativeGoogle(this)
+        }
+    }
+
+    private fun selectGitHubRepositoryForPublish() {
+        lifecycleScope.launch {
+            workspaceSyncRepository.fetchGitHubRepositories()
+                .onSuccess { repositories ->
+                    if (repositories.isEmpty()) {
+                        Toast.makeText(this@WorkspaceActivity, "No GitHub repositories found.", Toast.LENGTH_SHORT).show()
+                        return@onSuccess
+                    }
+                    val names = repositories.map { it.fullName }.toTypedArray()
+                    AlertDialog.Builder(this@WorkspaceActivity)
+                        .setTitle("Choose a repository")
+                        .setItems(names) { _, index ->
+                            publishWorkspaceToGitHub(repositories[index])
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+                .onFailure { error ->
+                    Toast.makeText(
+                        this@WorkspaceActivity,
+                        "Could not load GitHub repositories: ${error.localizedMessage}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+        }
+    }
+
+    private fun showCreateGitHubRepositoryDialog() {
+        val input = EditText(this).apply {
+            hint = "repository-name"
+            setTextColor(getColor(R.color.omni_pure_white))
+            setHintTextColor(getColor(R.color.omni_muted_text))
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Create private GitHub repository")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create & Push", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = input.text?.toString()?.trim().orEmpty()
+                if (!name.matches(Regex("[A-Za-z0-9._-]{1,100}"))) {
+                    input.error = "Use 1–100 letters, numbers, dots, underscores or hyphens."
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                lifecycleScope.launch {
+                    workspaceSyncRepository.createGitHubRepository(name)
+                        .onSuccess { repository -> publishWorkspaceToGitHub(repository) }
+                        .onFailure { error ->
+                            Toast.makeText(
+                                this@WorkspaceActivity,
+                                "Could not create repository: ${error.localizedMessage}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun publishWorkspaceToGitHub(repository: com.omnicodespace.ide.data.supabase.GitHubRepoSummary) {
+        lifecycleScope.launch {
+            val workspaceRoot = localWorkspaceManager.localWorkspaceRoot
+            Toast.makeText(this@WorkspaceActivity, "Publishing ${repository.fullName}…", Toast.LENGTH_SHORT).show()
+            gitSyncEngine.publishWorkspace(workspaceRoot, repository.cloneUrl)
+                .onSuccess {
+                    workspaceSyncRepository.upsertWorkspaceMetadata(
+                        workspaceRoot.name,
+                        repository.cloneUrl,
+                        repository.default_branch
+                    ).onSuccess {
+                        Toast.makeText(
+                            this@WorkspaceActivity,
+                            "Published to ${repository.fullName}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { error ->
+                        Toast.makeText(
+                            this@WorkspaceActivity,
+                            "Pushed successfully, but workspace link could not be saved: ${error.localizedMessage}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                .onFailure { error ->
+                    Toast.makeText(
+                        this@WorkspaceActivity,
+                        "Publish failed: ${error.localizedMessage}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+        }
+    }
+
+    private fun showCloneUrlDialog() {
+        val input = EditText(this).apply {
+            hint = "https://github.com/owner/repository.git"
+            setTextColor(getColor(R.color.omni_pure_white))
+            setHintTextColor(getColor(R.color.omni_muted_text))
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Clone GitHub repository")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clone", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val remoteUrl = input.text?.toString()?.trim().orEmpty()
+                val uri = Uri.parse(remoteUrl)
+                if (uri.scheme !in setOf("https", "http") || uri.host != "github.com") {
+                    input.error = "Enter a valid github.com repository URL."
+                    return@setOnClickListener
+                }
+                val name = uri.path.orEmpty().trimEnd('/').substringAfterLast('/').removeSuffix(".git")
+                cloneRepository(remoteUrl, name)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun cloneRepository(remoteUrl: String, repositoryName: String) {
+        val safeName = repositoryName.replace(Regex("[^A-Za-z0-9._-]"), "-")
+        if (safeName.isBlank() || safeName == "." || safeName == "..") {
+            Toast.makeText(this, "Invalid repository name.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            val target = File(localWorkspaceManager.localWorkspaceRoot, safeName)
+            if (target.exists()) {
+                Toast.makeText(this@WorkspaceActivity, "$safeName already exists in the workspace.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            gitSyncEngine.cloneRepository(remoteUrl, target)
+                .onSuccess {
+                    workspaceViewModel.refreshTree()
+                    Toast.makeText(this@WorkspaceActivity, "Cloned $safeName", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { error ->
+                    Toast.makeText(this@WorkspaceActivity, "Clone failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+        }
+    }
+
     private fun setupExplorerDrawer() {
         val rv = findViewById<RecyclerView>(R.id.rvExplorerFiles)
-        val adapter = ExplorerAdapter { file ->
-            openEditorFloatingWindow()
-            editorViewModel.openFile(file)
-            drawerLayout.closeDrawer(GravityCompat.START)
+        val breadcrumb = findViewById<TextView>(R.id.tvWorkspaceRootPath)
+        val workspaceRoot = localWorkspaceManager.localWorkspaceRoot
+        lateinit var adapter: ExplorerAdapter
+
+        fun renderBreadcrumb(relativePath: String) {
+            val segments = relativePath.split('/').filter { it.isNotBlank() }
+            val text = SpannableStringBuilder()
+            fun addSegment(label: String, path: String) {
+                if (text.isNotEmpty()) text.append(" / ")
+                val start = text.length
+                text.append(label)
+                text.setSpan(object : ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        val position = if (path.isBlank()) 0 else adapter.revealPath(path)
+                        rv.scrollToPosition(position.coerceAtLeast(0))
+                    }
+
+                    override fun updateDrawState(ds: TextPaint) {
+                        ds.color = getColor(R.color.omni_pure_white)
+                        ds.isUnderlineText = false
+                    }
+                }, start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            addSegment(workspaceRoot.name, "")
+            var path = ""
+            segments.forEach { segment ->
+                path = if (path.isBlank()) segment else "$path/$segment"
+                addSegment(segment, path)
+            }
+            breadcrumb.text = text
+            breadcrumb.movementMethod = LinkMovementMethod.getInstance()
         }
+
+        adapter = ExplorerAdapter(
+            onFileClicked = { file ->
+                val relativeParent = file.parentFile?.canonicalPath
+                    ?.removePrefix(workspaceRoot.canonicalPath)
+                    ?.trimStart(File.separatorChar)
+                    ?.replace(File.separatorChar, '/')
+                    .orEmpty()
+                renderBreadcrumb(relativeParent)
+                editorViewModel.openFile(file)
+                openEditorFloatingWindow(file)
+                drawerLayout.closeDrawer(GravityCompat.START)
+            },
+            onDirectoryClicked = ::renderBreadcrumb
+        )
+        renderBreadcrumb("")
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
 
         findViewById<View>(R.id.btnExplorerNewFile).setOnClickListener {
-            workspaceViewModel.createFile("script_${System.currentTimeMillis() % 1000}.py")
+            promptWorkspacePath("New file", "File path, e.g. src/main.kt") { path ->
+                workspaceViewModel.createFile(path)
+            }
+        }
+        findViewById<View>(R.id.btnExplorerNewFolder).setOnClickListener {
+            promptWorkspacePath("New folder", "Folder path, e.g. src/utils") { path ->
+                workspaceViewModel.createFolder(path)
+            }
         }
         findViewById<View>(R.id.btnExplorerRefresh).setOnClickListener {
             workspaceViewModel.refreshTree()
         }
+        findViewById<View>(R.id.btnExplorerImport).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Import into workspace")
+                .setItems(arrayOf("Files or ZIP archive…", "Folder…")) { _, which ->
+                    if (which == 0) importFilesLauncher.launch(arrayOf("*/*"))
+                    else importFolderLauncher.launch(null)
+                }
+                .show()
+        }
+        findViewById<View>(R.id.btnExplorerExport).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Export workspace")
+                .setItems(arrayOf("Save ZIP to device…", "Share ZIP…")) { _, which ->
+                    if (which == 0) exportZipLauncher.launch("omnicodespace-workspace.zip")
+                    else exportWorkspaceZip(null)
+                }
+                .show()
+        }
+        findViewById<View>(R.id.btnExplorerLivePreview).setOnClickListener { openLivePreview() }
+        findViewById<View>(R.id.btnExplorerCloneRepo).setOnClickListener { openCloneRepositoryDialog() }
+        findViewById<View>(R.id.btnExplorerGitHubSync).setOnClickListener { openGitHubPublishDialog() }
 
         lifecycleScope.launch {
             workspaceViewModel.nodes.collect { nodes ->
                 adapter.submitList(nodes)
             }
         }
+        lifecycleScope.launch {
+            authViewModel.uiState.collect { state ->
+                val connected = state is AuthUiState.Authenticated && state.githubConnected
+                findViewById<TextView>(R.id.btnExplorerCloneRepo).text =
+                    if (connected) "Clone GitHub ✓" else "Clone Public Repo"
+                findViewById<TextView>(R.id.btnExplorerGitHubSync).apply {
+                    text = if (connected) "GitHub Sync ✓" else "Connect GitHub"
+                    isEnabled = true
+                }
+            }
+        }
     }
 
-    private fun openEditorFloatingWindow(): FloatingWindowManager.ManagedWindow {
-        val existing = windowManager.findWindow("win_editor")
+    private fun promptWorkspacePath(title: String, hint: String, onCreate: (String) -> Unit) {
+        val input = EditText(this).apply {
+            this.hint = hint
+            setTextColor(getColor(R.color.omni_pure_white))
+            setHintTextColor(getColor(R.color.omni_muted_text))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val path = input.text?.toString()?.trim().orEmpty()
+                if (path.isBlank() || path.split('/', '\\').any { it == ".." || it.isBlank() }) {
+                    input.error = "Enter a valid relative workspace path."
+                    return@setOnClickListener
+                }
+                onCreate(path)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun openEditorFloatingWindow(file: File? = null): FloatingWindowManager.ManagedWindow {
+        val filePath = file?.absolutePath
+        val windowId = filePath?.let { "win_editor_file:$it" } ?: "win_editor"
+        val existing = windowManager.findWindow(windowId)
         if (existing != null) {
+            filePath?.let { path ->
+                editorViewModel.state.value.tabs.indexOfFirst { it.filePath == path }
+                    .takeIf { it >= 0 }
+                    ?.let(editorViewModel::selectTab)
+            }
             windowManager.focusWindow(existing)
             return existing
         }
@@ -828,6 +1472,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         val editor = view.findViewById<CodeEditorView>(R.id.codeEditorView)
         val symbolContainer = view.findViewById<LinearLayout>(R.id.symbolShortcutContainer)
         val symbolBar = view.findViewById<View>(R.id.llEditorSymbolBar)
+        val codingKeyboard = view.findViewById<OmniCodingKeyboardView>(R.id.omniCodingKeyboard)
         val findBar = view.findViewById<View>(R.id.llEditorFindReplaceBar)
         val replaceRow = view.findViewById<View>(R.id.llEditorReplaceRow)
         val etFind = view.findViewById<EditText>(R.id.etFindQuery)
@@ -835,59 +1480,98 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         val tvMatchCount = view.findViewById<TextView>(R.id.tvFindMatchCount)
         val btnFindPrev = view.findViewById<View>(R.id.btnFindPrev)
         val btnFindNext = view.findViewById<View>(R.id.btnFindNext)
+        val btnFindCase = view.findViewById<TextView>(R.id.btnFindCase)
+        val btnFindRegex = view.findViewById<TextView>(R.id.btnFindRegex)
         val btnCloseFind = view.findViewById<View>(R.id.btnCloseFindBar)
         val btnReplaceSingle = view.findViewById<View>(R.id.btnReplaceSingle)
         val btnReplaceAll = view.findViewById<View>(R.id.btnReplaceAll)
 
-        codeEditorView = editor
-        editorSymbolBarView = symbolBar
-        editorFindReplaceBarView = findBar
-        editorReplaceRowView = replaceRow
-        editorFindInputView = etFind
+        if (filePath == null) {
+            codeEditorView = editor
+            editorSymbolBarView = symbolBar
+            codingKeyboardView = codingKeyboard
+            editorFindReplaceBarView = findBar
+            editorReplaceRowView = replaceRow
+            editorFindInputView = etFind
+        }
 
         populateCodingSymbolBar(symbolContainer, editor)
         populateTerminalShortcutBar(symbolContainer)
-        updateEditorSymbolBarVisibility()
+        symbolBar.visibility = if (isTerminalVisible || isCodingKeyboardVisible) View.VISIBLE else View.GONE
+        codingKeyboard.setTargetEditor(editor)
+        codingKeyboard.onUndo = { editorViewModel.undo(filePath) }
+        codingKeyboard.onRedo = { editorViewModel.redo(filePath) }
+        codingKeyboard.onHideKeyboard = { setCodingKeyboardVisible(false) }
+        codingKeyboard.onSystemKeyboard = {
+            setCodingKeyboardVisible(false)
+            editor.requestFocus()
+            WindowInsetsControllerCompat(window, editor).show(WindowInsetsCompat.Type.ime())
+        }
+        if (filePath == null) updateEditorSymbolBarVisibility()
 
-        editor.setOnFocusChangeListener { _, hasFocus ->
-            isEditorFocused = hasFocus
-            updateEditorSymbolBarVisibility()
+        fun updateContent(content: String) {
+            if (filePath == null) editorViewModel.updateActiveContent(content)
+            else editorViewModel.updateFileContent(filePath, content)
         }
 
         editor.onTextModified = { updated ->
-            editorViewModel.updateActiveContent(updated)
+            updateContent(updated)
+        }
+        editor.onCursorMoved = { start, end ->
+            if (filePath == null) editorViewModel.updateActiveCursor(start, end)
+            else editorViewModel.updateFileCursor(filePath, start, end)
+        }
+        if (filePath != null) {
+            editor.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    editorViewModel.state.value.tabs.indexOfFirst { it.filePath == filePath }
+                        .takeIf { it >= 0 }
+                        ?.let(editorViewModel::selectTab)
+                }
+            }
         }
 
-        var matchOffsets = emptyList<Int>()
+        var caseSensitive = false
+        var regexEnabled = false
+        var matchRanges = emptyList<IntRange>()
         var currentMatchIdx = 0
+
+        fun buildFindPattern(query: String): Regex? {
+            if (query.isEmpty()) return null
+            return try {
+                Regex(
+                    if (regexEnabled) query else Regex.escape(query),
+                    if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                )
+            } catch (error: java.util.regex.PatternSyntaxException) {
+                tvMatchCount.text = "Invalid regex"
+                matchRanges = emptyList()
+                null
+            }
+        }
 
         fun refreshMatches() {
             val query = etFind.text?.toString().orEmpty()
             val text = editor.text?.toString().orEmpty()
-            if (query.isEmpty()) {
-                matchOffsets = emptyList()
-                tvMatchCount.text = "0"
+            val pattern = buildFindPattern(query)
+            if (pattern == null) {
+                if (query.isEmpty()) tvMatchCount.text = "0/0"
                 return
             }
-            val found = mutableListOf<Int>()
-            var pos = text.indexOf(query, 0)
-            while (pos >= 0) {
-                found.add(pos)
-                pos = text.indexOf(query, pos + query.length.coerceAtLeast(1))
-            }
-            matchOffsets = found
+            val found = pattern.findAll(text).map { it.range }.toList()
+            matchRanges = found
             currentMatchIdx = if (found.isEmpty()) 0 else currentMatchIdx.coerceIn(0, found.lastIndex)
-            tvMatchCount.text = if (found.isEmpty()) "0" else "${currentMatchIdx + 1}/${found.size}"
+            tvMatchCount.text = if (found.isEmpty()) "0/0" else "${currentMatchIdx + 1}/${found.size}"
         }
 
         fun jumpMatch(delta: Int) {
-            if (matchOffsets.isEmpty()) return
-            currentMatchIdx = ((currentMatchIdx + delta) % matchOffsets.size + matchOffsets.size) % matchOffsets.size
-            val start = matchOffsets[currentMatchIdx]
-            val queryLen = etFind.text?.length ?: 0
+            if (matchRanges.isEmpty()) return
+            currentMatchIdx = ((currentMatchIdx + delta) % matchRanges.size + matchRanges.size) % matchRanges.size
+            val range = matchRanges[currentMatchIdx]
+            val end = if (range.isEmpty()) range.first else range.last + 1
             editor.requestFocus()
-            editor.setSelection(start, (start + queryLen).coerceAtMost(editor.length()))
-            tvMatchCount.text = "${currentMatchIdx + 1}/${matchOffsets.size}"
+            editor.setSelection(range.first.coerceIn(0, editor.length()), end.coerceIn(0, editor.length()))
+            tvMatchCount.text = "${currentMatchIdx + 1}/${matchRanges.size}"
         }
 
         etFind.addTextChangedListener(object : TextWatcher {
@@ -898,16 +1582,37 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         btnFindPrev.setOnClickListener { jumpMatch(-1) }
         btnFindNext.setOnClickListener { jumpMatch(1) }
+        btnFindCase.setOnClickListener {
+            caseSensitive = !caseSensitive
+            btnFindCase.setBackgroundResource(
+                if (caseSensitive) R.drawable.bg_white_button else R.drawable.bg_window_unfocused
+            )
+            btnFindCase.setTextColor(
+                getColor(if (caseSensitive) R.color.omni_pitch_black else R.color.omni_pure_white)
+            )
+            refreshMatches()
+        }
+        btnFindRegex.setOnClickListener {
+            regexEnabled = !regexEnabled
+            btnFindRegex.setBackgroundResource(
+                if (regexEnabled) R.drawable.bg_white_button else R.drawable.bg_window_unfocused
+            )
+            btnFindRegex.setTextColor(
+                getColor(if (regexEnabled) R.color.omni_pitch_black else R.color.omni_pure_white)
+            )
+            refreshMatches()
+        }
         btnCloseFind.setOnClickListener { findBar.visibility = View.GONE }
 
         btnReplaceSingle.setOnClickListener {
             val query = etFind.text?.toString().orEmpty()
             val replacement = etReplace.text?.toString().orEmpty()
-            if (query.isEmpty() || matchOffsets.isEmpty()) return@setOnClickListener
+            if (query.isEmpty() || matchRanges.isEmpty()) return@setOnClickListener
             val text = editor.text?.toString().orEmpty()
-            val start = matchOffsets[currentMatchIdx.coerceIn(0, matchOffsets.lastIndex)]
-            val updated = text.substring(0, start) + replacement + text.substring(start + query.length)
-            editorViewModel.updateActiveContent(updated)
+            val range = matchRanges[currentMatchIdx.coerceIn(0, matchRanges.lastIndex)]
+            val end = if (range.isEmpty()) range.first else range.last + 1
+            val updated = text.substring(0, range.first) + replacement + text.substring(end)
+            updateContent(updated)
             editor.setCodeContent(updated)
             refreshMatches()
         }
@@ -915,38 +1620,65 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         btnReplaceAll.setOnClickListener {
             val query = etFind.text?.toString().orEmpty()
             val replacement = etReplace.text?.toString().orEmpty()
-            if (query.isEmpty()) return@setOnClickListener
-            editorViewModel.replaceAll(query, replacement)
+            val pattern = buildFindPattern(query) ?: return@setOnClickListener
+            val text = editor.text?.toString().orEmpty()
+            val updated = try {
+                pattern.replace(text, replacement)
+            } catch (error: IllegalArgumentException) {
+                etReplace.error = error.localizedMessage ?: "Invalid replacement pattern."
+                return@setOnClickListener
+            }
+            updateContent(updated)
+            editor.setCodeContent(updated)
             refreshMatches()
         }
 
-        lifecycleScope.launch {
-            editorViewModel.state.collect { state ->
-                val active = state.activeTab
-                if (active != null && editor.text?.toString() != active.content) {
-                    editor.setCodeContent(active.content)
-                    refreshActiveEditorDiagnostics()
+        var renderedFilePath: String? = null
+        var editorStateJob: Job? = null
+        return windowManager.openOrFocusWindow(
+            id = windowId,
+            title = file?.name?.let { "Editor · $it" } ?: "Code Editor",
+            contentView = view,
+            initialWidthDp = 360,
+            initialHeightDp = 420,
+            onClosed = { editorStateJob?.cancel() }
+        ).also {
+            editorStateJob = lifecycleScope.launch {
+                editorViewModel.state.collect { state ->
+                    val active = filePath?.let { path -> state.tabs.firstOrNull { it.filePath == path } }
+                        ?: if (filePath == null) state.activeTab else null
+                    if (active == null) {
+                        if (editor.text?.isNotEmpty() == true) editor.setCodeContent("")
+                        editor.setLspDiagnostics(emptyList())
+                        renderedFilePath = null
+                    } else if (active.filePath != renderedFilePath || editor.text?.toString() != active.content) {
+                        editor.setCodeContent(active.content)
+                        editor.setSelection(
+                            active.cursorStart.coerceIn(0, editor.length()),
+                            active.cursorEnd.coerceIn(0, editor.length())
+                        )
+                        renderedFilePath = active.filePath
+                        if (active.externalUri == null) refreshActiveEditorDiagnostics(active.filePath, editor)
+                        else editor.setLspDiagnostics(emptyList())
+                    }
                 }
             }
         }
-
-        return windowManager.openOrFocusWindow(
-            id = "win_editor",
-            title = "Code Editor",
-            contentView = view,
-            initialWidthDp = 360,
-            initialHeightDp = 420
-        )
     }
 
-    private fun refreshActiveEditorDiagnostics() {
-        val active = editorViewModel.state.value.activeTab ?: return
+    private fun refreshActiveEditorDiagnostics(
+        filePath: String? = null,
+        targetEditor: CodeEditorView? = codeEditorView
+    ) {
+        val active = if (filePath == null) editorViewModel.state.value.activeTab
+        else editorViewModel.state.value.tabs.firstOrNull { it.filePath == filePath }
+        if (active == null) return
         val rootPath = localWorkspaceManager.localWorkspaceRoot.canonicalPath
         val rel = File(active.filePath).canonicalPath
             .removePrefix(rootPath)
             .trimStart(File.separatorChar)
             .replace(File.separatorChar, '/')
-        codeEditorView?.setLspDiagnostics(lspDiagnosticManager.markersForFile(rel))
+        targetEditor?.setLspDiagnostics(lspDiagnosticManager.markersForFile(rel))
     }
 
     private fun openTerminalFloatingWindow(): FloatingWindowManager.ManagedWindow {
@@ -966,7 +1698,15 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             title = "Native Linux Terminal",
             contentView = term,
             initialWidthDp = 360,
-            initialHeightDp = 310
+            initialHeightDp = 310,
+            onClosed = {
+                isTerminalVisible = false
+                findViewById<TextView>(R.id.btnTopToggleTerminal)?.apply {
+                    setBackgroundResource(R.drawable.bg_terminal_toggle_inactive)
+                    setTextColor(getColor(R.color.omni_pure_white))
+                }
+                updateEditorSymbolBarVisibility()
+            }
         )
     }
 
@@ -1600,6 +2340,17 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 managedWindowRef?.let { windowManager.minimizeWindow(it) }
             }
 
+            override fun onMaximizeWindow() {
+                managedWindowRef?.let { window ->
+                    val next = if (window.snapMode == FloatingWindowManager.SnapMode.MAXIMIZED) {
+                        FloatingWindowManager.SnapMode.FREE
+                    } else {
+                        FloatingWindowManager.SnapMode.MAXIMIZED
+                    }
+                    windowManager.applySnapMode(window, next)
+                }
+            }
+
             override fun onCloseWindow() {
                 managedWindowRef?.let { windowManager.closeWindow(it) }
                 if (floatingAiWorkerView === workerView) floatingAiWorkerView = null
@@ -1699,7 +2450,8 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             title = "AI Chat & Code Writer ✦",
             contentView = workerView,
             initialWidthDp = 345,
-            initialHeightDp = 430
+            initialHeightDp = 430,
+            showWindowTitleBar = false
         )
         return managedWindowRef!!
     }
@@ -1902,6 +2654,10 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             .setView(container)
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    override fun cloneGitHubRepo() {
+        openCloneRepositoryDialog()
     }
 
     override fun createProjectFromTemplate(template: ProjectTemplate, projectName: String) {
@@ -2419,10 +3175,24 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     }
 
     private fun enableImmersiveFullscreen() {
+        window.decorView.setBackgroundColor(Color.BLACK)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun applyImeInsets(root: View) {
+        val initialLeft = root.paddingLeft
+        val initialTop = root.paddingTop
+        val initialRight = root.paddingRight
+        val initialBottom = root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            view.setPadding(initialLeft, initialTop, initialRight, initialBottom + imeBottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 }

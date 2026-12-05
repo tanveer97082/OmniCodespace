@@ -5,7 +5,7 @@
     android:background="@color/omni_pitch_black"
     android:orientation="vertical">
 
-    <!-- Minimal model badge, fine-tuning settings, minimize, and close controls. -->
+    <!-- Single title and control row for the AI worker window. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="36dp"
@@ -22,21 +22,21 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:singleLine="true"
-            android:text="Qwen2.5-Coder-32B • Ready"
+            android:text="AI Worker ✦ (Qwen2.5-Coder-32B)"
             android:textColor="@color/syntax_type"
             android:textSize="10.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnAiWorkerFineTune"
-            android:layout_width="26dp"
+            android:layout_width="68dp"
             android:layout_height="24dp"
             android:layout_marginEnd="4dp"
             android:background="@drawable/bg_window_unfocused"
             android:contentDescription="Fine-Tune and LoRA Configuration"
             android:fontFamily="monospace"
             android:gravity="center"
-            android:text="⚙"
+            android:text="Fine-Tune"
             android:textColor="@color/omni_pure_white"
             android:textSize="12sp" />
 
@@ -50,6 +50,19 @@
             android:fontFamily="monospace"
             android:gravity="center"
             android:text="—"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnAiWorkerMaximize"
+            android:layout_width="26dp"
+            android:layout_height="24dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_window_unfocused"
+            android:contentDescription="Maximize AI Worker"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="□"
             android:textColor="@color/omni_pure_white"
             android:textSize="11sp" />
 

@@ -12,7 +12,8 @@ import com.omnicodespace.ide.data.templates.ProjectTemplate
  * RecyclerView adapter displaying language-based and system-based project templates.
  */
 class TemplateAdapter(
-    private val onScaffoldClick: (ProjectTemplate) -> Unit
+    private val onScaffoldClick: (ProjectTemplate) -> Unit,
+    private val onPreviewClick: (ProjectTemplate) -> Unit
 ) : RecyclerView.Adapter<TemplateAdapter.TemplateViewHolder>() {
 
     private val items = mutableListOf<ProjectTemplate>()
@@ -46,6 +47,7 @@ class TemplateAdapter(
                 "Auto-Install Runtime · $toolchainId"
             }
         } ?: "No runtime required"
+        holder.btnPreview.setOnClickListener { onPreviewClick(template) }
         holder.btnScaffold.setOnClickListener { onScaffoldClick(template) }
     }
 
@@ -56,6 +58,7 @@ class TemplateAdapter(
         val tvCategory: TextView = itemView.findViewById(R.id.tvTemplateCategory)
         val tvDescription: TextView = itemView.findViewById(R.id.tvTemplateDescription)
         val tvRuntime: TextView = itemView.findViewById(R.id.tvTemplateRuntime)
+        val btnPreview: TextView = itemView.findViewById(R.id.btnPreviewTemplate)
         val btnScaffold: TextView = itemView.findViewById(R.id.btnScaffoldTemplate)
     }
 }

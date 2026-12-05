@@ -12,7 +12,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
@@ -32,6 +36,7 @@ import javax.inject.Inject
 
 interface TemplatePickerHost {
     fun createProjectFromTemplate(template: ProjectTemplate, projectName: String)
+    fun cloneGitHubRepo()
 }
 
 @AndroidEntryPoint
@@ -55,12 +60,16 @@ class TemplatePickerDialogFragment : DialogFragment() {
         val recycler = root.findViewById<RecyclerView>(R.id.rvTemplates)
         val chips = root.findViewById<ChipGroup>(R.id.templateCategoryChips)
 
-        adapter = TemplateAdapter(::requestProjectName)
+        adapter = TemplateAdapter(::requestProjectName, ::showTemplatePreview)
         recycler.layoutManager = LinearLayoutManager(requireContext())
         recycler.adapter = adapter
         setupCategoryChips(chips)
 
         root.findViewById<View>(R.id.btnCloseTemplatePicker).setOnClickListener { dismiss() }
+        root.findViewById<View>(R.id.btnTemplateCloneGitHub).setOnClickListener {
+            (activity as? TemplatePickerHost)?.cloneGitHubRepo()
+                ?: Toast.makeText(requireContext(), "Repository cloning is unavailable.", Toast.LENGTH_SHORT).show()
+        }
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -165,6 +174,86 @@ class TemplatePickerDialogFragment : DialogFragment() {
             }
         }
         dialog.show()
+    }
+
+    private fun showTemplatePreview(template: ProjectTemplate) {
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (14 * density).toInt())
+            setBackgroundColor(Color.BLACK)
+        }
+
+        fun label(text: String, size: Float = 11f, color: Int = Color.WHITE) =
+            TextView(context).apply {
+                this.text = text
+                textSize = size
+                setTextColor(color)
+                typeface = android.graphics.Typeface.MONOSPACE
+                setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
+            }
+
+        val output = label("Tap Run Preview to render a starter-project mockup.", 12f)
+        val visual = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(18, 18, 18))
+            setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+            addView(label(template.title, 15f))
+            addView(label(template.description, 11f, Color.LTGRAY))
+            addView(Button(context).apply {
+                text = if (template.categoryTag.contains("CLI", true)) "Run sample" else "Get started"
+                setOnClickListener { output.text = previewOutput(template) }
+            })
+        }
+        val runPreview = TextView(context).apply {
+            text = "Run Preview"
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
+            setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+            setOnClickListener { output.text = previewOutput(template) }
+        }
+        content.addView(label("VISUAL OUTPUT PREVIEW", 10f, Color.LTGRAY))
+        content.addView(visual)
+        content.addView(runPreview)
+        content.addView(output)
+        content.addView(label("DIRECTORY TREE", 10f, Color.LTGRAY))
+        content.addView(label(buildDirectoryTree(template), 10f))
+        content.addView(label("STARTER CODE · ${template.entryFilePath}", 10f, Color.LTGRAY))
+        content.addView(label(template.files[template.entryFilePath].orEmpty(), 10f))
+
+        AlertDialog.Builder(context)
+            .setTitle("Preview · ${template.title}")
+            .setView(ScrollView(context).apply { addView(content) })
+            .setPositiveButton("Create Project") { _, _ -> requestProjectName(template) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun previewOutput(template: ProjectTemplate): String {
+        val tag = template.categoryTag.uppercase()
+        return when {
+            tag.contains("CLI") -> "\$ ${template.entryFilePath}\nOmniCodespace · ${template.title}\nReady."
+            tag.contains("ANDROID") -> "Android XML screen\n${template.title}\n${template.description}"
+            tag.contains("API") -> """{"status":"ready","project":"${template.title}","result":"ok"}"""
+            else -> "Web preview\n${template.title}\n${template.description}"
+        }
+    }
+
+    private fun buildDirectoryTree(template: ProjectTemplate): String {
+        val paths = template.files.keys.sorted()
+        val directories = paths.flatMap { path ->
+            val parts = path.split('/')
+            (1 until parts.size).map { parts.take(it).joinToString("/") + "/" }
+        }.distinct().sorted()
+        return (directories + paths)
+            .sortedWith(compareBy<String> { it.count { character -> character == '/' } }.thenBy { it })
+            .joinToString("\n") { path ->
+                val depth = path.count { it == '/' } - if (path.endsWith('/')) 1 else 0
+                "${"  ".repeat(depth)}${if (path.endsWith('/')) "▸ " else "• "}${path.substringAfterLast('/').ifBlank { path }}"
+            }
     }
 
     private fun Category.matches(template: ProjectTemplate): Boolean {

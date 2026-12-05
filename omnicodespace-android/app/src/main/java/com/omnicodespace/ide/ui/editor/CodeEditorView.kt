@@ -43,7 +43,7 @@ class CodeEditorView @JvmOverloads constructor(
         strokeWidth = 1f * density
     }
     private val lineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#6E6E6E")
+        color = Color.parseColor("#FFFFFF")
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
@@ -53,15 +53,15 @@ class CodeEditorView @JvmOverloads constructor(
         textAlign = Paint.Align.RIGHT
     }
     private val activeLineBgPaint = Paint().apply {
-        color = Color.parseColor("#121212")
+        color = Color.parseColor("#000000")
         style = Paint.Style.FILL
     }
     private val errorLineBgPaint = Paint().apply {
-        color = Color.parseColor("#3A1616")
+        color = Color.parseColor("#000000")
         style = Paint.Style.FILL
     }
     private val errorUnderlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F48771")
+        color = Color.parseColor("#FFFFFF")
         style = Paint.Style.STROKE
         strokeWidth = 1.4f * density
     }
@@ -71,7 +71,7 @@ class CodeEditorView @JvmOverloads constructor(
         strokeWidth = 1.2f * density
     }
     private val ghostTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#666666")
+        color = Color.parseColor("#FFFFFF")
         typeface = Typeface.MONOSPACE
     }
     private val squigglePath = Path()
@@ -81,13 +81,14 @@ class CodeEditorView @JvmOverloads constructor(
     private var inlineSuggestionSuffix: String? = null
     private var diagnostics: List<EditorDiagnosticMarker> = emptyList()
     var onTextModified: ((String) -> Unit)? = null
+    var onCursorMoved: ((Int, Int) -> Unit)? = null
 
     private val highlightRunnable = Runnable { applySyntaxHighlighting() }
 
     init {
         typeface = Typeface.MONOSPACE
         setBackgroundColor(Color.parseColor("#000000"))
-        setTextColor(Color.parseColor("#D4D4D4"))
+        setTextColor(Color.parseColor("#FFFFFF"))
         setPadding(gutterWidthPx + (12 * density).toInt(), paddingTop, paddingRight, paddingBottom)
         lineNumberPaint.textSize = textSize * 0.88f
         activeLineNumberPaint.textSize = textSize * 0.88f
@@ -138,6 +139,7 @@ class CodeEditorView @JvmOverloads constructor(
         super.onSelectionChanged(selStart, selEnd)
         if (!isApplyingSpans && text != null) {
             updateBracketHighlight(selStart)
+            onCursorMoved?.invoke(selStart, selEnd)
         }
         updateInlineSuggestion(selStart)
         invalidate()
@@ -168,14 +170,14 @@ class CodeEditorView @JvmOverloads constructor(
         if (textLayout != null) {
             val activeLine = getActiveLineIndex()
 
-            // Active Line Highlight (#121212)
+            // Active line remains black to preserve the two-color theme.
             if (activeLine in 0 until textLayout.lineCount) {
                 val top = (textLayout.getLineTop(activeLine) + totalPaddingTop).toFloat()
                 val bottom = (textLayout.getLineBottom(activeLine) + totalPaddingTop).toFloat()
                 canvas.drawRect(gutterWidthPx.toFloat(), top, width.toFloat(), bottom, activeLineBgPaint)
             }
 
-            // Live Runtime / Compiler Error Line Highlight (#3A1616)
+            // Compiler errors are indicated with white markers rather than a colored fill.
             val errIdx = errorLineNumber - 1
             if (errIdx in 0 until textLayout.lineCount) {
                 val top = (textLayout.getLineTop(errIdx) + totalPaddingTop).toFloat()
@@ -356,7 +358,7 @@ class CodeEditorView @JvmOverloads constructor(
         private val COLOR_COMMENT = Color.parseColor("#6A9955")
         private val COLOR_TYPE = Color.parseColor("#4EC9B0")
         private val COLOR_VARIABLE = Color.parseColor("#9CDCFE")
-        private val COLOR_BRACKET_BG = Color.parseColor("#264F78")
+        private val COLOR_BRACKET_BG = Color.parseColor("#000000")
 
         private val KEYWORDS = setOf(
             "package", "import", "class", "interface", "object", "data", "sealed", "enum",

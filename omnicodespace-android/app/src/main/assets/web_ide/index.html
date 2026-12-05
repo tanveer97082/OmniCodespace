@@ -30,7 +30,7 @@
     .app {
       display: flex;
       flex-direction: column;
-      height: 100vh;
+      height: 100dvh;
     }
     .topbar {
       height: 44px;
@@ -42,6 +42,7 @@
       padding: 0 12px;
       gap: 10px;
     }
+    .mobile-menu { display: none; }
     .brand {
       font-weight: 700;
       font-size: 13px;
@@ -170,6 +171,8 @@
     }
     .terminal-pane {
       height: 230px;
+      flex: 0 0 min(230px, 32dvh);
+      min-height: 120px;
       border-top: 1px solid var(--white);
       background: var(--bg);
       display: flex;
@@ -247,6 +250,59 @@
     }
     .pin-card button { width: 100%; padding: 10px; }
     .pin-err { color: #f48771; font-size: 11px; margin-top: 8px; min-height: 16px; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      z-index: 1001;
+      transform: translate(-50%, 20px);
+      padding: 10px 14px;
+      border: 1px solid var(--white);
+      background: var(--bg);
+      color: var(--white);
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .16s ease, transform .16s ease;
+    }
+    .toast.visible { opacity: 1; transform: translate(-50%, 0); }
+    .drawer-scrim { display: none; }
+    @media (max-width: 767px) {
+      .app { height: 100dvh; }
+      .topbar {
+        height: auto;
+        min-height: 44px;
+        padding: 6px;
+        gap: 5px;
+      }
+      .brand { min-width: 0; font-size: 11px; gap: 5px; }
+      .brand .badge, #statusText { display: none; }
+      .mobile-menu { display: inline-flex; min-width: 38px; min-height: 34px; align-items: center; justify-content: center; }
+      .actions { min-width: 0; overflow-x: auto; }
+      .actions button { white-space: nowrap; padding: 7px; }
+      .main { position: relative; overflow: hidden; }
+      .sidebar {
+        position: absolute;
+        z-index: 20;
+        inset: 0 auto 0 0;
+        width: min(84vw, 320px);
+        transform: translateX(-105%);
+        transition: transform .18s ease;
+        box-shadow: 12px 0 28px rgba(0,0,0,.7);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .drawer-scrim {
+        position: absolute;
+        z-index: 19;
+        inset: 0;
+        background: rgba(0,0,0,.68);
+      }
+      .drawer-scrim.open { display: block; }
+      .workspace { width: 100%; }
+      .editor-bar { padding: 0 8px; }
+      .terminal-pane { flex-basis: min(190px, 28dvh); }
+      textarea#codeInput { font-size: 14px; padding: 10px; }
+    }
   </style>
 </head>
 <body>
@@ -263,6 +319,7 @@
   <div class="app">
     <header class="topbar">
       <div class="brand">
+        <button id="btnToggleFiles" class="mobile-menu" aria-label="Open workspace files">☰</button>
         <span>OMNICODESPACE</span>
         <span class="badge">ANDROID HOST</span>
         <span id="statusText" style="font-size:11px;color:var(--muted);">Connecting...</span>
@@ -283,11 +340,15 @@
         </div>
         <div id="fileList" class="file-list"></div>
       </aside>
+      <div id="drawerScrim" class="drawer-scrim"></div>
 
       <section class="workspace">
         <div class="editor-bar">
           <span id="activeFilePath">No file selected</span>
-          <span id="saveState" style="color:var(--muted);font-size:11px;">Ready</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="saveState" style="color:var(--muted);font-size:11px;">Ready</span>
+            <button id="btnCloseTab" aria-label="Save and close file">Close ×</button>
+          </div>
         </div>
         <div class="editor-body">
           <textarea id="codeInput" spellcheck="false" placeholder="Select a file from your phone workspace..."></textarea>
@@ -310,6 +371,7 @@
       </section>
     </div>
   </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
     const urlParams = new URLSearchParams(window.location.search);
@@ -319,6 +381,7 @@
     }
 
     let activePath = "";
+    let activeDirty = false;
     let previewMode = false;
     let termSocket = null;
 
@@ -334,6 +397,28 @@
     const livePreview = document.getElementById("livePreview");
     const termLog = document.getElementById("termLog");
     const termCmd = document.getElementById("termCmd");
+    const sidebar = document.querySelector(".sidebar");
+    const drawerScrim = document.getElementById("drawerScrim");
+    const toast = document.getElementById("toast");
+    let toastTimer;
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add("visible");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("visible"), 1800);
+    }
+
+    function closeDrawer() {
+      sidebar.classList.remove("open");
+      drawerScrim.classList.remove("open");
+    }
+
+    document.getElementById("btnToggleFiles").onclick = () => {
+      sidebar.classList.toggle("open");
+      drawerScrim.classList.toggle("open");
+    };
+    drawerScrim.onclick = closeDrawer;
 
     function apiHeaders() {
       const h = { "Content-Type": "application/json" };
@@ -382,37 +467,50 @@
     }
 
     async function openFile(relPath) {
+      if (activePath && activeDirty && !await saveActiveFile()) return;
       const res = await fetch("/api/file?path=" + encodeURIComponent(relPath), { headers: apiHeaders() });
-      if (!res.ok) return;
+      if (!res.ok) {
+        showToast("Unable to open file");
+        return;
+      }
       const data = await res.json();
       activePath = data.path;
+      activeDirty = false;
       activeFilePathEl.textContent = activePath;
       codeInput.value = data.content || "";
       saveStateEl.textContent = "Synced with phone";
+      closeDrawer();
       document.querySelectorAll(".file-item").forEach((el) => {
         el.classList.toggle("active", el.textContent === activePath);
       });
     }
 
     async function saveActiveFile() {
-      if (!activePath) return;
+      if (!activePath) return false;
       saveStateEl.textContent = "Saving...";
-      const res = await fetch("/api/file", {
-        method: "POST",
-        headers: apiHeaders(),
-        body: JSON.stringify({ path: activePath, content: codeInput.value })
-      });
-      if (res.ok) {
-        saveStateEl.textContent = "Saved to Android storage";
+      try {
+        const res = await fetch("/api/file/save", {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ path: activePath, content: codeInput.value })
+        });
+        if (!res.ok) throw new Error("Save request failed");
+        activeDirty = false;
+        saveStateEl.textContent = "Saved ✓";
+        showToast("Saved ✓");
         if (previewMode) reloadPreview();
-      } else {
+        return true;
+      } catch (error) {
         saveStateEl.textContent = "Save failed";
+        showToast("Save failed");
+        return false;
       }
     }
 
     function reloadPreview() {
       const qs = pairingPin ? "?pin=" + encodeURIComponent(pairingPin) + "&t=" + Date.now() : "?t=" + Date.now();
-      livePreview.src = "/preview/index.html" + qs;
+      const path = activePath.split("/").map(encodeURIComponent).join("/");
+      livePreview.src = "/preview/" + path + qs;
     }
 
     function appendTerm(text, cls) {
@@ -459,6 +557,25 @@
     };
     document.getElementById("btnClearTerm").onclick = () => { termLog.innerHTML = ""; };
     document.getElementById("btnSave").onclick = saveActiveFile;
+    codeInput.addEventListener("input", () => {
+      activeDirty = true;
+      saveStateEl.textContent = "Unsaved changes";
+    });
+    document.getElementById("btnCloseTab").onclick = async () => {
+      if (!activePath) return;
+      if (!await saveActiveFile()) return;
+      activePath = "";
+      activeDirty = false;
+      codeInput.value = "";
+      activeFilePathEl.textContent = "No file selected";
+      saveStateEl.textContent = "Ready";
+      livePreview.removeAttribute("src");
+      previewMode = false;
+      codeInput.style.display = "block";
+      livePreview.style.display = "none";
+      await loadTree();
+      showToast("File closed");
+    };
     document.getElementById("btnRefresh").onclick = loadTree;
     document.getElementById("btnNewFile").onclick = async () => {
       const name = prompt("Enter relative file path (e.g. app/main.py or index.html):");

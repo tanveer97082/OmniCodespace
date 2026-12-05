@@ -10,15 +10,40 @@ import com.omnicodespace.ide.R
 import java.io.File
 
 class ExplorerAdapter(
-    private val onFileClicked: (File) -> Unit
+    private val onFileClicked: (File) -> Unit,
+    private val onDirectoryClicked: (String) -> Unit = {}
 ) : RecyclerView.Adapter<ExplorerAdapter.VH>() {
 
+    private var allNodes: List<ExplorerNode> = emptyList()
     private var nodes: List<ExplorerNode> = emptyList()
+    private val collapsedPaths = mutableSetOf<String>()
 
     @SuppressLint("NotifyDataSetChanged")
     fun submitList(items: List<ExplorerNode>) {
-        nodes = items
+        allNodes = items
+        updateVisibleNodes()
         notifyDataSetChanged()
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    fun revealPath(relativePath: String): Int {
+        val segments = relativePath.split('/').filter { it.isNotBlank() }
+        for (index in segments.indices) {
+            collapsedPaths.remove(segments.take(index + 1).joinToString("/"))
+        }
+        updateVisibleNodes()
+        notifyDataSetChanged()
+        return nodes.indexOfFirst { it.relativePath == relativePath }
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    private fun updateVisibleNodes() {
+        nodes = allNodes.filter { node ->
+            val segments = node.relativePath.split('/')
+            (1 until segments.size).none { depth ->
+                segments.take(depth).joinToString("/") in collapsedPaths
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -37,7 +62,12 @@ class ExplorerAdapter(
             0
         )
 
-        holder.tvName.text = if (node.isDirectory) "${node.file.name}/" else node.file.name
+        val isExpanded = node.relativePath !in collapsedPaths
+        holder.tvName.text = when {
+            node.isDirectory && isExpanded -> "▾ ${node.file.name}/"
+            node.isDirectory -> "▸ ${node.file.name}/"
+            else -> "  ${node.file.name}"
+        }
         holder.tvName.setTextColor(
             holder.itemView.context.getColor(
                 if (node.isDirectory) R.color.omni_pure_white else R.color.syntax_default
@@ -56,7 +86,15 @@ class ExplorerAdapter(
         )
 
         holder.itemView.setOnClickListener {
-            if (!node.isDirectory) onFileClicked(node.file)
+            if (node.isDirectory) {
+                if (isExpanded) collapsedPaths.add(node.relativePath)
+                else collapsedPaths.remove(node.relativePath)
+                updateVisibleNodes()
+                notifyDataSetChanged()
+                onDirectoryClicked(node.relativePath)
+            } else {
+                onFileClicked(node.file)
+            }
         }
     }
 

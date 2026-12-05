@@ -121,6 +121,58 @@ class GitSyncEngine @Inject constructor(
             }
         }
 
+    suspend fun publishWorkspace(
+        workspaceDir: File,
+        remoteUrl: String,
+        branch: String = "main"
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val creds = credentials() ?: error("Connect GitHub before publishing.")
+            initOrOpen(workspaceDir).use { git ->
+                val branchExists = git.branchList().call()
+                    .any { it.name == "refs/heads/$branch" }
+                if (branchExists) {
+                    git.checkout().setName(branch).call()
+                }
+
+                git.add().addFilepattern(".").call()
+                val status = git.status().call()
+                if (!status.isClean) {
+                    git.commit()
+                        .setMessage("Publish from OmniCodespace")
+                        .setAuthor("OmniCodespace Dev", "dev@omnicodespace.local")
+                        .call()
+                }
+
+                if (!branchExists) {
+                    git.checkout()
+                        .setCreateBranch(true)
+                        .setName(branch)
+                        .call()
+                }
+
+                val originExists = git.remoteList().call().any { it.name == "origin" }
+                if (originExists) {
+                    git.remoteSetUrl()
+                        .setRemoteName("origin")
+                        .setRemoteUri(URIish(remoteUrl))
+                        .call()
+                } else {
+                    git.remoteAdd()
+                        .setName("origin")
+                        .setUri(URIish(remoteUrl))
+                        .call()
+                }
+                git.push()
+                    .setRemote("origin")
+                    .add(branch)
+                    .setCredentialsProvider(creds)
+                    .call()
+            }
+            Unit
+        }
+    }
+
     suspend fun listBranches(workspaceDir: File): List<String> = withContext(Dispatchers.IO) {
         initOrOpen(workspaceDir).use { git ->
             git.branchList().call().map { it.name.removePrefix("refs/heads/") }

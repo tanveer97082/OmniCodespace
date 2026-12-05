@@ -132,7 +132,7 @@ public final class LocalWebIdeServer extends NanoWSD {
             if ("/api/file".equals(uri) && Method.GET.equals(method)) {
                 return handleReadFile(session);
             }
-            if ("/api/file".equals(uri) && Method.POST.equals(method)) {
+            if (("/api/file".equals(uri) || "/api/file/save".equals(uri)) && Method.POST.equals(method)) {
                 return handleWriteFile(session);
             }
             if ("/api/file".equals(uri) && Method.DELETE.equals(method)) {

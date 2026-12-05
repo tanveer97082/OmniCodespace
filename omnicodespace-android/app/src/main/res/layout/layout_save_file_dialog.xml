@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/omni_pitch_black"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tvSavePickerPath"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="middle"
+        android:fontFamily="monospace"
+        android:maxLines="2"
+        android:textColor="@color/omni_pure_white"
+        android:textSize="11sp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="180dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_window_unfocused">
+
+        <LinearLayout
+            android:id="@+id/llSavePickerFolders"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="4dp" />
+    </ScrollView>
+
+    <EditText
+        android:id="@+id/etSaveFileName"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_window_unfocused"
+        android:fontFamily="monospace"
+        android:hint="File name"
+        android:inputType="text"
+        android:paddingHorizontal="10dp"
+        android:singleLine="true"
+        android:textColor="@color/omni_pure_white"
+        android:textColorHint="@color/omni_muted_text"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/btnSaveExternalFolder"
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_window_unfocused"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:text="Choose Android Storage Folder…"
+        android:textColor="@color/omni_pure_white"
+        android:textSize="11sp" />
+</LinearLayout>

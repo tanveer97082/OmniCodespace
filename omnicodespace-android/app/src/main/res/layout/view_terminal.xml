@@ -66,44 +66,4 @@
         android:clipToPadding="false"
         android:padding="8dp" />
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/omni_divider_gray" />
-
-    <!-- Interactive shell prompt follows the output stream at the bottom. -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="38dp"
-        android:background="@color/omni_pitch_black"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="10dp">
-
-        <TextView
-            android:id="@+id/tvTerminalPrompt"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="omni:local$ "
-            android:textColor="@color/omni_pure_white"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <EditText
-            android:id="@+id/etTerminalInput"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@android:color/transparent"
-            android:fontFamily="monospace"
-            android:hint=" "
-            android:imeOptions="actionSend"
-            android:importantForAutofill="no"
-            android:inputType="textNoSuggestions|textVisiblePassword"
-            android:singleLine="true"
-            android:textColor="@color/omni_pure_white"
-            android:textColorHint="@color/omni_line_number"
-            android:textSize="12sp" />
-    </LinearLayout>
 </LinearLayout>

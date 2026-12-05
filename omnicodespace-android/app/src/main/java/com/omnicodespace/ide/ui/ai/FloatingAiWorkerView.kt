@@ -54,6 +54,7 @@ class FloatingAiWorkerView @JvmOverloads constructor(
 
     interface Listener {
         fun onMinimizeToBubble()
+        fun onMaximizeWindow()
         fun onCloseWindow()
         fun onOpenFineTune()
         fun onSendMessage(mode: FloatingAiMode, scope: AiContextScope, prompt: String)
@@ -110,6 +111,9 @@ class FloatingAiWorkerView @JvmOverloads constructor(
 
         findViewById<View>(R.id.btnAiWorkerMinimizeBubble).setOnClickListener {
             listener?.onMinimizeToBubble()
+        }
+        findViewById<View>(R.id.btnAiWorkerMaximize).setOnClickListener {
+            listener?.onMaximizeWindow()
         }
         findViewById<View>(R.id.btnAiWorkerClose).setOnClickListener {
             listener?.onCloseWindow()
@@ -193,7 +197,7 @@ class FloatingAiWorkerView @JvmOverloads constructor(
     }
 
     fun setModelStatus(label: String) {
-        tvModelStatus.text = label.substringBefore(" •").trim()
+        tvModelStatus.text = "AI Worker ✦ (${label.substringBefore(" •").trim()})"
     }
 
     fun setScopeInfo(label: String) {

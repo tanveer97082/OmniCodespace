@@ -48,7 +48,8 @@ class FloatingWindowManager(
         contentView: View,
         initialWidthDp: Int = 340,
         initialHeightDp: Int = 400,
-        onClosed: (() -> Unit)? = null
+        onClosed: (() -> Unit)? = null,
+        showWindowTitleBar: Boolean = true
     ): ManagedWindow {
         windows[id]?.let { existing ->
             restoreWindow(existing)
@@ -60,6 +61,7 @@ class FloatingWindowManager(
             .inflate(R.layout.layout_floating_window, rootContainer, false)
 
         val titleBar = frameView.findViewById<View>(R.id.windowTitleBar)
+        val titleDivider = frameView.findViewById<View>(R.id.windowTitleDivider)
         val tvTitle = frameView.findViewById<TextView>(R.id.tvWindowTitle)
         val btnSnap = frameView.findViewById<TextView>(R.id.btnWindowSnap)
         val btnMinimize = frameView.findViewById<TextView>(R.id.btnWindowMinimize)
@@ -69,6 +71,10 @@ class FloatingWindowManager(
         val resizeHandle = frameView.findViewById<View>(R.id.windowResizeHandle)
 
         tvTitle.text = title
+        if (!showWindowTitleBar) {
+            titleBar.visibility = View.GONE
+            titleDivider.visibility = View.GONE
+        }
         contentHost.addView(
             contentView,
             FrameLayout.LayoutParams(

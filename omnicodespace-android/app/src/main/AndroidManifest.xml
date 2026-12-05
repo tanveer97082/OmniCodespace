@@ -77,7 +77,8 @@
             android:name=".ui.toolchains.ToolchainsActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false"
-            android:theme="@style/Theme.OmniCodespace" />
+            android:theme="@style/Theme.OmniCodespace"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Persistent Background Terminal & Build Execution Foreground Service -->
         <service
