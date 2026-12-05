@@ -41,14 +41,16 @@ public final class TerminalSessionManager {
         public final String id;
         public final String title;
         final Process process;
+        final long processId;
         final BufferedWriter stdin;
         final AtomicBoolean alive = new AtomicBoolean(true);
         final List<String> history = new ArrayList<>();
 
-        TerminalSession(String id, String title, Process process) {
+        TerminalSession(String id, String title, Process process, long processId) {
             this.id = id;
             this.title = title;
             this.process = process;
+            this.processId = processId;
             this.stdin = new BufferedWriter(
                     new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8)
             );
@@ -181,7 +183,13 @@ public final class TerminalSessionManager {
         } else {
             shellCommand.add("/system/bin/sh");
         }
-        ProcessBuilder pb = new ProcessBuilder(shellCommand);
+        File processIdFile = new File(tmpDir, "terminal-" + sessionId + ".pid");
+        List<String> wrappedCommand = new ArrayList<>();
+        Collections.addAll(wrappedCommand, "/system/bin/sh", "-c",
+                "echo $$ > \"$1\"; shift; exec \"$@\"",
+                "omni-terminal", processIdFile.getAbsolutePath());
+        wrappedCommand.addAll(shellCommand);
+        ProcessBuilder pb = new ProcessBuilder(wrappedCommand);
         pb.directory(workspaceDir);
         pb.redirectErrorStream(false);
 
@@ -206,7 +214,16 @@ public final class TerminalSessionManager {
         }
 
         Process proc = pb.start();
-        TerminalSession session = new TerminalSession(sessionId, title, proc);
+        long processId;
+        try {
+            processId = awaitProcessId(processIdFile, proc);
+        } catch (IOException error) {
+            proc.destroyForcibly();
+            processIdFile.delete();
+            throw error;
+        }
+        processIdFile.delete();
+        TerminalSession session = new TerminalSession(sessionId, title, proc, processId);
         sessions.put(sessionId, session);
 
         executor.execute(() -> pumpStream(session, proc.getInputStream(), false, listener));
@@ -280,17 +297,42 @@ public final class TerminalSessionManager {
         TerminalSession session = sessions.remove(sessionId);
         if (session == null) return;
         session.alive.set(false);
-        terminateProcessTree(session.process);
+        terminateProcessTree(session.process, session.processId);
         try {
             session.stdin.close();
         } catch (IOException ignored) {
         }
     }
 
-    private void terminateProcessTree(@NonNull Process process) {
+    private long awaitProcessId(@NonNull File processIdFile, @NonNull Process process) throws IOException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+        while (process.isAlive() && System.nanoTime() < deadline) {
+            if (processIdFile.isFile()) {
+                try (BufferedReader reader = new BufferedReader(new java.io.FileReader(processIdFile))) {
+                    String value = reader.readLine();
+                    if (value != null) {
+                        try {
+                            long processId = Long.parseLong(value.trim());
+                            if (processId > 0) return processId;
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while starting terminal session", error);
+            }
+        }
+        throw new IOException("Unable to determine terminal process ID");
+    }
+
+    private void terminateProcessTree(@NonNull Process process, long processId) {
         Map<Long, String> processIdentities = new LinkedHashMap<>();
-        collectChildProcessIds(process.pid(), processIdentities);
-        processIdentities.put(process.pid(), readProcessStartTime(process.pid()));
+        collectChildProcessIds(processId, processIdentities);
+        processIdentities.put(processId, readProcessStartTime(processId));
         for (Map.Entry<Long, String> entry : processIdentities.entrySet()) {
             signalProcess(entry.getKey(), entry.getValue(), OsConstants.SIGTERM);
         }
