@@ -2515,7 +2515,15 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                         withContext(Dispatchers.IO) {
                             root.walkTopDown()
                                 .maxDepth(5)
-                                .filter { it.isFile && !it.path.contains("/.git/") && !it.path.contains("/build/") }
+                                .onEnter { directory ->
+                                    directory == root ||
+                                        (directory.name !in setOf("build", "node_modules", ".gradle") &&
+                                            !isSensitiveAiPath(directory.relativeTo(root).invariantSeparatorsPath))
+                                }
+                                .filter {
+                                    it.isFile &&
+                                        !isSensitiveAiPath(it.relativeTo(root).invariantSeparatorsPath)
+                                }
                                 .take(100)
                                 .joinToString("\n") { it.relativeTo(root).invariantSeparatorsPath }
                         }
@@ -2523,10 +2531,16 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 AiContextScope.TERMINAL ->
                     "Terminal context: current interactive shell and recent visible output."
                 AiContextScope.CURRENT_FILE -> activeTab?.let {
-                    "Active file: ${it.fileName}\n```\n${it.content.take(6000)}\n```"
+                    if (isSensitiveAiPath(it.filePath)) {
+                        "Active file content omitted because its path may contain credentials."
+                    } else {
+                        "Active file: ${it.fileName}\n```\n${it.content.take(6000)}\n```"
+                    }
                 }.orEmpty()
             }
             val basePrompt = "${mode.systemInstruction}\n\n$contextText\n\nUSER REQUEST:\n$prompt"
+            val includeActiveFile = scope == AiContextScope.CURRENT_FILE &&
+                activeTab?.filePath?.let { !isSensitiveAiPath(it) } == true
             workerView.setModelStatus("$modelId • Streaming...")
             workerView.beginAssistantStream(mode, scope)
 
@@ -2557,8 +2571,8 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                         userPrompt = if (toolResults.isEmpty()) basePrompt else {
                             "$basePrompt\n\nTool results:\n${toolResults.joinToString("\n\n")}\n\nContinue the task using these results. If another tool is needed, request it using the tool format."
                         },
-                        activeFilePath = activeTab?.filePath.takeIf { scope == AiContextScope.CURRENT_FILE },
-                        activeFileContent = activeTab?.content.takeIf { scope == AiContextScope.CURRENT_FILE },
+                        activeFilePath = activeTab?.filePath.takeIf { includeActiveFile },
+                        activeFileContent = activeTab?.content.takeIf { includeActiveFile },
                         apiKey = secretsVaultManager.getSecret("OPENAI_API_KEY"),
                         reasoningMode = reasoningMode.wireValue
                     ).collect { event ->
@@ -2786,13 +2800,16 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         val args = org.json.JSONObject(argumentsJson)
         val result = when (name) {
             "read_file" -> withContext(Dispatchers.IO) {
-                val file = resolveAiWorkspaceFile(args.getString("path"))
+                val path = args.getString("path")
+                require(!isSensitiveAiPath(path)) { "Reading credential or private configuration files is blocked." }
+                val file = resolveAiWorkspaceFile(path)
                 require(file.isFile) { "Requested path is not a file." }
-                "read_file ${args.getString("path")}:\n${file.readText().take(64_000)}"
+                "read_file $path:\n${file.readText().take(64_000)}"
             }
             "search_code" -> searchWorkspace(args.getString("query"))
             "edit_file" -> {
                 val relPath = args.getString("path").replace("\\", "/").trimStart('/')
+                require(!isSensitiveAiPath(relPath)) { "Editing credential or private configuration files is blocked." }
                 val proposed = args.getString("content")
                 val original = withContext(Dispatchers.IO) {
                     val file = resolveAiWorkspaceFile(relPath)
@@ -2890,6 +2907,17 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         return candidate
     }
 
+    private fun isSensitiveAiPath(path: String): Boolean {
+        val normalized = path.replace("\\", "/").lowercase()
+        val segments = normalized.split('/')
+        val fileName = segments.lastOrNull().orEmpty()
+        return segments.any {
+            it == ".git" || it == ".omni_shadow" || it == ".env" || it.startsWith(".env.")
+        } || fileName in setOf("local.properties", "secrets.properties", "credentials.json") ||
+            fileName.endsWith(".jks") || fileName.endsWith(".keystore") ||
+            fileName.endsWith(".p12") || fileName.endsWith(".pem") || fileName.endsWith(".key")
+    }
+
     private suspend fun searchWorkspace(query: String): String = withContext(Dispatchers.IO) {
         require(query.isNotBlank()) { "Search query cannot be empty." }
         val root = localWorkspaceManager.localWorkspaceRoot.canonicalFile
@@ -2904,6 +2932,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             .take(500)
             .forEach { file ->
                 scanned++
+                if (isSensitiveAiPath(file.relativeTo(root).invariantSeparatorsPath)) return@forEach
                 if (file.length() > 512_000L) return@forEach
                 if (!file.canonicalPath.startsWith(root.path + File.separator)) return@forEach
                 val content = try {
@@ -2945,7 +2974,17 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             workerView.hideChangeSummary()
             workspaceViewModel.refreshTree()
             try {
-                codebaseIndexer.indexWorkspace(localWorkspaceManager.localWorkspaceRoot)
+                val root = localWorkspaceManager.localWorkspaceRoot
+                val activeFile = editorViewModel.state.value.activeTab?.filePath?.let(::File)
+                if (activeFile != null && report.patches.any {
+                        File(root, it.relativePath).absoluteFile == activeFile.absoluteFile
+                    }
+                ) {
+                    editorViewModel.openFile(activeFile)
+                }
+                codebaseIndexer.indexWorkspace(root)
+                lspDiagnosticManager.analyzeWorkspace(root)
+                refreshActiveEditorDiagnostics()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
