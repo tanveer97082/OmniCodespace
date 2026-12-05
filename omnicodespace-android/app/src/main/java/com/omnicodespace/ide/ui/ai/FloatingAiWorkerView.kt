@@ -17,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.omnicodespace.ide.data.ai.AiUsageStats
 import com.omnicodespace.ide.R
+import com.omnicodespace.ide.security.SecretRedactor
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONObject
@@ -306,7 +307,7 @@ class FloatingAiWorkerView @JvmOverloads constructor(
             setPadding((8 * density).toInt(), (7 * density).toInt(), (8 * density).toInt(), (7 * density).toInt())
         }
         val commandText = TextView(context).apply {
-            text = "TERMINAL COMMAND PERMISSION\n$command"
+            text = "TERMINAL COMMAND PERMISSION\n${SecretRedactor.redact(command)}"
             typeface = Typeface.MONOSPACE
             textSize = 10f
             setTextColor(context.getColor(R.color.omni_pure_white))
@@ -532,9 +533,9 @@ class FloatingAiWorkerView @JvmOverloads constructor(
         }
         val kindAndTitle = when (name) {
             "read_file" -> AgentTimelineStep.Kind.READ to "📄 Read ${target.substringAfterLast('/')}"
-            "search_code" -> AgentTimelineStep.Kind.SEARCH to "🔍 Searched for \"${target.take(70)}\""
-            "edit_file" -> AgentTimelineStep.Kind.EDIT to "✏️ Edited ${target.substringAfterLast('/')}"
-            "run_terminal" -> AgentTimelineStep.Kind.TERMINAL to ">_ Ran $target · awaiting permission"
+            "search_code" -> AgentTimelineStep.Kind.SEARCH to "🔍 Searched for \"${SecretRedactor.redact(target).take(70)}\""
+            "edit_file" -> AgentTimelineStep.Kind.EDIT to "✏️ Edited ${SecretRedactor.redact(target.substringAfterLast('/'))}"
+            "run_terminal" -> AgentTimelineStep.Kind.TERMINAL to ">_ Ran ${SecretRedactor.redact(target)} · awaiting permission"
             else -> AgentTimelineStep.Kind.INFO to "Tool request: $name"
         }
         activeTimelineAdapter?.addStep(
@@ -542,7 +543,8 @@ class FloatingAiWorkerView @JvmOverloads constructor(
                 id = eventId,
                 kind = kindAndTitle.first,
                 title = kindAndTitle.second,
-                detail = if (name == "run_terminal") "Waiting for permission before executing this command." else argumentsJson,
+                detail = if (name == "run_terminal") "Waiting for permission before executing this command."
+                else SecretRedactor.redact(argumentsJson),
                 depth = if (name == "edit_file" || name == "run_terminal") 2 else 1
             )
         )

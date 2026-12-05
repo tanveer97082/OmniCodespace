@@ -19,6 +19,18 @@ fun configValue(key: String, fallback: String): String {
         ?: fallback
 }
 
+fun buildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "")}\""
+
+val releaseVersionCode = providers.environmentVariable("VERSION_CODE")
+    .orNull
+    ?.toIntOrNull()
+    ?.also { require(it > 0) { "VERSION_CODE must be a positive integer." } }
+    ?: 5
+val releaseVersionName = providers.environmentVariable("VERSION_NAME").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: "5.0.0-phase5"
+
 android {
     namespace = "com.omnicodespace.ide"
     compileSdk = 35
@@ -27,8 +39,8 @@ android {
         applicationId = "com.omnicodespace.ide"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "5.0.0-phase5"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -38,17 +50,17 @@ android {
         buildConfigField(
             "String",
             "SUPABASE_URL",
-            "\"${configValue("SUPABASE_URL", "https://placeholder.supabase.co")}\""
+            buildConfigString(configValue("SUPABASE_URL", "https://placeholder.supabase.co"))
         )
         buildConfigField(
             "String",
             "SUPABASE_ANON_KEY",
-            "\"${configValue("SUPABASE_ANON_KEY", "")}\""
+            buildConfigString(configValue("SUPABASE_ANON_KEY", ""))
         )
         buildConfigField(
             "String",
             "GOOGLE_WEB_CLIENT_ID",
-            "\"${configValue("GOOGLE_WEB_CLIENT_ID", "")}\""
+            buildConfigString(configValue("GOOGLE_WEB_CLIENT_ID", ""))
         )
     }
 

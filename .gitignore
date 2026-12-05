@@ -1,0 +1,25 @@
+# Signing material and local credentials
+*.jks
+*.keystore
+*.p12
+local.properties
+secrets.properties
+kaggle.json
+google-services.json
+.env
+.env.*
+!.env.example
+
+# Generated outputs
+**/build/
+!omnicodespace-android/app/src/main/java/com/omnicodespace/ide/data/build/
+!omnicodespace-android/app/src/main/java/com/omnicodespace/ide/data/build/**
+.gradle/
+.kotlin/
+node_modules/
+dist/
+coverage/
+*.log
+__pycache__/
+*.py[cod]
+.DS_Store

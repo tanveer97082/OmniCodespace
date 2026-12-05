@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.tabs.TabLayout
 import com.omnicodespace.ide.R
 import com.omnicodespace.ide.data.toolchains.ActiveFileRunner
+import com.omnicodespace.ide.security.SecretRedactor
 import com.omnicodespace.ide.terminal.AnsiColorParser
 import com.omnicodespace.ide.terminal.TerminalSessionManager
 import com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
@@ -213,7 +214,8 @@ class NativeTerminalView @JvmOverloads constructor(
             if (commandHistory.size > MAX_COMMAND_HISTORY) commandHistory.removeAt(0)
             historyIndex = -1
         }
-        appendLine(sid, AnsiColorParser.parse("\u001B[1;37m$ $displayedCommand\u001B[0m", false))
+        val safePreview = SecretRedactor.redact(displayedCommand)
+        appendLine(sid, AnsiColorParser.parse("\u001B[1;37m$ $safePreview\u001B[0m", false))
         sessionManager?.sendCommand(sid, command)
     }
 
@@ -258,7 +260,7 @@ class NativeTerminalView @JvmOverloads constructor(
             setPadding((8 * density).toInt(), (6 * density).toInt(), (8 * density).toInt(), (6 * density).toInt())
         }
         val commandView = TextView(context).apply {
-            text = "AI terminal command:\n$command"
+            text = "AI terminal command:\n${SecretRedactor.redact(command)}"
             typeface = Typeface.MONOSPACE
             textSize = 10f
             setTextColor(context.getColor(R.color.omni_pure_white))

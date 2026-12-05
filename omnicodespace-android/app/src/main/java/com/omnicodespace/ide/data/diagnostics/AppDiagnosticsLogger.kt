@@ -2,6 +2,7 @@ package com.omnicodespace.ide.data.diagnostics
 
 import android.content.Context
 import android.util.Log
+import com.omnicodespace.ide.security.SecretRedactor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
@@ -42,7 +43,7 @@ class AppDiagnosticsLogger @Inject constructor(
         require(report.parentFile == directory && report.name.startsWith("crash_") && report.extension == "log") {
             "Invalid crash report path."
         }
-        return report.readText()
+        return SecretRedactor.redact(report.readText())
     }
 
     fun clearRuntimeLogs() {
@@ -81,14 +82,20 @@ class AppDiagnosticsLogger @Inject constructor(
 
         @JvmStatic
         fun record(context: Context, category: String, message: String, error: Throwable? = null) {
-            val safeCategory = category.replace(Regex("[\\r\\n\\t]"), " ").take(32)
-            val safeMessage = message.replace(Regex("[\\r\\n\\t]"), " ").take(2_000)
+            val safeCategory = SecretRedactor.redact(
+                category.replace(Regex("[\\r\\n\\t]"), " ").take(32)
+            )
+            val safeMessage = SecretRedactor.redact(
+                message.replace(Regex("[\\r\\n\\t]"), " ").take(2_000)
+            )
             val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date())
             val entry = "$timestamp\t$safeCategory\t$safeMessage"
             val stack = error?.let {
-                StringWriter().also { writer -> it.printStackTrace(PrintWriter(writer)) }.toString()
+                SecretRedactor.redact(
+                    StringWriter().also { writer -> it.printStackTrace(PrintWriter(writer)) }.toString()
+                )
             }
-            Log.i(TAG, "$safeCategory: $safeMessage", error)
+            Log.i(TAG, "$safeCategory: $safeMessage")
             synchronized(fileLock) {
                 inMemory.addLast(entry)
                 while (inMemory.size > MAX_RING_ENTRIES) inMemory.removeFirst()
@@ -109,7 +116,11 @@ class AppDiagnosticsLogger @Inject constructor(
                         output.fd.sync()
                     }
                 } catch (writeError: Exception) {
-                    Log.e(TAG, "Could not persist diagnostics log entry.", writeError)
+                    Log.e(
+                        TAG,
+                        "Could not persist diagnostics log entry: " +
+                            SecretRedactor.redact(writeError.message.orEmpty())
+                    )
                 }
             }
         }
@@ -127,17 +138,23 @@ class AppDiagnosticsLogger @Inject constructor(
                         throw java.io.IOException("Could not create crash log directory.")
                     }
                     FileOutputStream(file).use { output ->
-                        output.write(
-                            "Thread: ${thread.name}\nTimestamp: $timestamp\n\n".toByteArray(Charsets.UTF_8)
+                        val rawTrace = StringWriter().also {
+                            error.printStackTrace(PrintWriter(it))
+                        }.toString()
+                        val report = SecretRedactor.redact(
+                            "Thread: ${thread.name}\nTimestamp: $timestamp\n\n$rawTrace"
                         )
-                        val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
-                        output.write(trace.toByteArray(Charsets.UTF_8))
+                        output.write(report.toByteArray(Charsets.UTF_8))
                         output.fd.sync()
                     }
                     applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                         .edit().putBoolean(KEY_UNSEEN_CRASH, true).commit()
                 } catch (writeError: Exception) {
-                    Log.e(TAG, "Could not persist uncaught exception.", writeError)
+                    Log.e(
+                        TAG,
+                        "Could not persist uncaught exception: " +
+                            SecretRedactor.redact(writeError.message.orEmpty())
+                    )
                 }
                 previous?.uncaughtException(thread, error)
             }
@@ -155,7 +172,7 @@ class AppDiagnosticsLogger @Inject constructor(
 
         private fun readTail(files: List<File>): String {
             val combined = files.filter(File::isFile).joinToString("\n") { file ->
-                val contents = file.readText()
+                val contents = SecretRedactor.redact(file.readText())
                 if (contents.length > MAX_LOG_VIEW_CHARS) contents.takeLast(MAX_LOG_VIEW_CHARS) else contents
             }
             return if (combined.length > MAX_LOG_VIEW_CHARS) combined.takeLast(MAX_LOG_VIEW_CHARS) else combined

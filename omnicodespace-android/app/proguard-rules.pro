@@ -2,14 +2,46 @@
 
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class kotlinx.serialization.json.** {
-    *** Companion;
+-keepattributes Signature
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+
+# Kotlin serialization and reflection-based serializers
+-keep class kotlinx.serialization.** { *; }
+-keepclassmembers class **$$serializer { *; }
+-keepclassmembers class **$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
 }
 -keepclasseswithmembers class * {
-    public static kotlinx.serialization.KSerializer serializer();
+    public static ** Companion;
+    public static kotlinx.serialization.KSerializer serializer(...);
 }
+-keep @kotlinx.serialization.Serializable class * {
+    *;
+}
+
+# Supabase data-transfer models use Kotlin serialization metadata.
 -keep class com.omnicodespace.ide.data.supabase.** { *; }
+-keep class io.github.jan.supabase.** { *; }
+-keep class io.ktor.** { *; }
+-dontwarn io.ktor.**
+
+# Room-generated implementations reference entity fields and DAO methods.
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
 -keep class com.omnicodespace.ide.data.local.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+
+# OkHttp and Okio service loading / TLS internals.
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+
+# NanoHTTPD and WebSocket classes are referenced by the embedded server.
+-keep class fi.iki.elonen.** { *; }
+-keep class org.nanohttpd.** { *; }
+-dontwarn fi.iki.elonen.**
 
 # AndroidX Credential Manager & Google Identity
 -keep class androidx.credentials.** { *; }
@@ -24,9 +56,6 @@
 -dontwarn org.bouncycastle.**
 
 # Ktor / OkHttp / Commons Compress / Tukaani XZ
--dontwarn io.ktor.**
--dontwarn okhttp3.**
--dontwarn okio.**
 -dontwarn org.apache.commons.compress.**
 -dontwarn org.tukaani.xz.**
 

@@ -98,6 +98,7 @@ import com.omnicodespace.ide.data.templates.TemplateRepository
 import com.omnicodespace.ide.data.templates.ProjectTemplate
 import com.omnicodespace.ide.data.toolchains.ActiveFileRunner
 import com.omnicodespace.ide.security.SecretsVaultManager
+import com.omnicodespace.ide.security.SecretRedactor
 import com.omnicodespace.ide.server.WebIdeHostService
 import com.omnicodespace.ide.terminal.TerminalForegroundService
 import com.omnicodespace.ide.ui.agents.AgentStepAdapter
@@ -3365,7 +3366,9 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                     }
                 }.orEmpty()
             }
-            val basePrompt = "${mode.systemInstruction}\n\n$contextText\n\nUSER REQUEST:\n$prompt"
+            val basePrompt = SecretRedactor.redact(
+                "${mode.systemInstruction}\n\n$contextText\n\nUSER REQUEST:\n$prompt"
+            )
             val includeActiveFile = scope == AiContextScope.CURRENT_FILE &&
                 activeTab?.filePath?.let { !isSensitiveAiPath(it) } == true
             workerView.setModelStatus("$modelId • Streaming...")
@@ -3399,7 +3402,9 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                             "$basePrompt\n\nTool results:\n${toolResults.joinToString("\n\n")}\n\nContinue the task using these results. If another tool is needed, request it using the tool format."
                         },
                         activeFilePath = activeTab?.filePath.takeIf { includeActiveFile },
-                        activeFileContent = activeTab?.content.takeIf { includeActiveFile },
+                        activeFileContent = activeTab?.content
+                            ?.takeIf { includeActiveFile }
+                            ?.let(SecretRedactor::redact),
                         apiKey = secretsVaultManager.getSecret("OPENAI_API_KEY"),
                         reasoningMode = reasoningMode.wireValue
                     ).collect { event ->
@@ -3631,13 +3636,16 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 require(!isSensitiveAiPath(path)) { "Reading credential or private configuration files is blocked." }
                 val file = resolveAiWorkspaceFile(path)
                 require(file.isFile) { "Requested path is not a file." }
-                "read_file $path:\n${file.readText().take(64_000)}"
+                "read_file $path:\n${SecretRedactor.redact(file.readText()).take(64_000)}"
             }
             "search_code" -> searchWorkspace(args.getString("query"))
             "edit_file" -> {
                 val relPath = args.getString("path").replace("\\", "/").trimStart('/')
                 require(!isSensitiveAiPath(relPath)) { "Editing credential or private configuration files is blocked." }
                 val proposed = args.getString("content")
+                require(SecretRedactor.redact(proposed) == proposed) {
+                    "Proposed content contains credential-like data and was not staged."
+                }
                 val original = withContext(Dispatchers.IO) {
                     val file = resolveAiWorkspaceFile(relPath)
                     if (file.exists() && !file.isFile) error("Edit target is not a file.")
@@ -3675,19 +3683,24 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 if (execution.approved && execution.exitCode != null && execution.exitCode >= 0) {
                     workerView.updateToolStep(
                         eventId,
-                        ">_ Ran $command · exit ${execution.exitCode}",
-                        execution.output.ifBlank { "(no terminal output)" }
+                        ">_ Ran ${SecretRedactor.redact(command)} · exit ${execution.exitCode}",
+                        SecretRedactor.redact(execution.output).ifBlank { "(no terminal output)" }
                     )
-                    "Terminal command exited with code ${execution.exitCode}.\nOutput:\n${execution.output.ifBlank { "(no output)" }}"
+                    "Terminal command exited with code ${execution.exitCode}.\nOutput:\n" +
+                        SecretRedactor.redact(execution.output).ifBlank { "(no output)" }
                 } else if (execution.approved) {
                     workerView.updateToolStep(
                         eventId,
-                        ">_ Ran $command · ${execution.status}",
-                        execution.output.ifBlank { execution.status.orEmpty() }
+                        ">_ Ran ${SecretRedactor.redact(command)} · ${execution.status}",
+                        SecretRedactor.redact(execution.output).ifBlank { execution.status.orEmpty() }
                     )
-                    "Terminal command status: ${execution.status}.\nOutput:\n${execution.output}"
+                    "Terminal command status: ${execution.status}.\nOutput:\n${SecretRedactor.redact(execution.output)}"
                 } else {
-                    workerView.updateToolStep(eventId, ">_ Denied $command", "The user denied this command.")
+                    workerView.updateToolStep(
+                        eventId,
+                        ">_ Denied ${SecretRedactor.redact(command)}",
+                        "The user denied this command."
+                    )
                     "Terminal command denied by the user."
                 }
             }
@@ -3696,7 +3709,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         if (name != "edit_file" && name != "run_terminal") {
             workerView.updateToolStep(eventId, toolTimelineTitle(name, args), result)
         }
-        return result
+        return SecretRedactor.redact(result)
     }
 
     private fun showPendingAiChangeSummary(workerView: FloatingAiWorkerView) {
@@ -3769,7 +3782,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                     return@forEach
                 }
                 if ('\u0000' in content) return@forEach
-                content.lineSequence().forEachIndexed { index, line ->
+                SecretRedactor.redact(content).lineSequence().forEachIndexed { index, line ->
                     if (line.contains(query, ignoreCase = true) && matches.size < 40) {
                         matches += "${file.relativeTo(root).invariantSeparatorsPath}:${index + 1}: ${line.take(240)}"
                     }

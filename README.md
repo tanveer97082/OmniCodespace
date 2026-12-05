@@ -30,13 +30,23 @@ The app reads configuration from environment variables or `local.properties`:
 - `SUPABASE_ANON_KEY`
 - `GOOGLE_WEB_CLIENT_ID`
 
-Release signing is optional and is configured by GitHub Actions secrets:
+Release signing uses these GitHub Actions secrets for a stable production signing identity:
 
-- `ANDROID_KEYSTORE_BASE64`
-- `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
-- `ANDROID_KEY_PASSWORD`
+- `KEYSTORE_BASE64`
+- `KEYSTORE_PASSWORD`
+- `KEY_ALIAS`
+- `KEY_PASSWORD`
 
-## GitHub Actions
+If any production signing secret is missing, CI creates a one-run signing key and uses Android `zipalign` and `apksigner` to publish an installable APK. That fallback key is intentionally random and ephemeral: fallback APKs cannot be updated in place by later builds. Configure all four production secrets before distributing releases or using in-app updates.
 
-The [Android APK workflow](.github/workflows/build-release-apk.yml) builds debug APKs and signed release APKs when signing secrets are available. APK artifacts are uploaded to the workflow run.
+The [Android APK workflow](.github/workflows/build-release-apk.yml) publishes signed release APKs to GitHub Releases and uploads them as workflow artifacts. Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `GOOGLE_WEB_CLIENT_ID` as Actions secrets or variables to populate the generated `BuildConfig` fields. Values compiled into an Android app are extractable; never provide server-side service-role keys.
+
+## Secret scanning
+
+The GitHub workflow scans tracked files before building. To enable the staged-file guard for local commits, run:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Android cleartext traffic is disabled except for loopback. Android's Network Security Configuration matches hostnames, not RFC1918 CIDR ranges, so private LAN IP ranges cannot be safely allowlisted there; use HTTPS for outbound connections to LAN services.

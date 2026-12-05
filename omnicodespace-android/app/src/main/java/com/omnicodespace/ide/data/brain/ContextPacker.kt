@@ -2,6 +2,7 @@ package com.omnicodespace.ide.data.brain
 
 import com.omnicodespace.ide.data.local.ProjectSymbolEntity
 import com.omnicodespace.ide.data.local.SymbolDao
+import com.omnicodespace.ide.security.SecretRedactor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -38,11 +39,12 @@ class ContextPacker @Inject constructor(
         }
 
         val allSymbols = symbolDao.getAllForProject(rootPath)
+            .filterNot { isSensitivePath(it.filePath) }
         val keywords = extractKeywords(userPrompt)
         val fileScores = LinkedHashMap<String, Double>()
 
         // Always prioritize active editor file
-        if (!activeFileRelPath.isNullOrBlank()) {
+        if (!activeFileRelPath.isNullOrBlank() && !isSensitivePath(activeFileRelPath)) {
             fileScores[activeFileRelPath] = 100.0
         }
 
@@ -101,16 +103,19 @@ class ContextPacker @Inject constructor(
         val includedFiles = mutableListOf<String>()
 
         for (relPath in rankedFiles) {
+            if (isSensitivePath(relPath)) continue
             val file = File(workspaceRoot, relPath)
             if (!file.exists() || !file.isFile) continue
+            if (!file.canonicalPath.startsWith("$rootPath${File.separator}")) continue
             val text = runCatching { file.readText() }.getOrNull() ?: continue
             val remaining = maxTotalChars - budgetUsed
             if (remaining < 400) break
 
-            val snippet = if (text.length > remaining - 120) {
-                text.take(remaining - 120) + "\n// ... [truncated to context budget]"
+            val safeText = SecretRedactor.redact(text)
+            val snippet = if (safeText.length > remaining - 120) {
+                safeText.take(remaining - 120) + "\n// ... [truncated to context budget]"
             } else {
-                text
+                safeText
             }
             val block = "\n### FILE: $relPath\n```\n$snippet\n```\n"
             body.append(block)
@@ -120,8 +125,8 @@ class ContextPacker @Inject constructor(
 
         PackedContextBundle(
             selectedFiles = includedFiles,
-            symbolGraphOverview = overview,
-            promptContextText = body.toString(),
+            symbolGraphOverview = SecretRedactor.redact(overview),
+            promptContextText = SecretRedactor.redact(body.toString()),
             totalChars = body.length
         )
     }
@@ -150,5 +155,16 @@ class ContextPacker @Inject constructor(
             .filter { it.length >= 3 && it !in stopWords }
             .distinct()
             .toList()
+    }
+
+    private fun isSensitivePath(path: String): Boolean {
+        val normalized = path.replace("\\", "/").lowercase()
+        val parts = normalized.split('/')
+        val fileName = parts.lastOrNull().orEmpty()
+        return parts.any {
+            it == ".git" || it == ".omni_shadow" || it == ".env" || it.startsWith(".env.")
+        } || fileName in setOf("local.properties", "secrets.properties", "credentials.json") ||
+            fileName.endsWith(".jks") || fileName.endsWith(".keystore") ||
+            fileName.endsWith(".p12") || fileName.endsWith(".pem") || fileName.endsWith(".key")
     }
 }
