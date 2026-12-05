@@ -6,11 +6,13 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.view.MotionEvent
 import android.text.Editable
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LineHeightSpan
 import android.util.AttributeSet
 import androidx.appcompat.widget.AppCompatEditText
 
@@ -80,6 +82,9 @@ class CodeEditorView @JvmOverloads constructor(
     private var errorLineNumber: Int = -1
     private var inlineSuggestionSuffix: String? = null
     private var diagnostics: List<EditorDiagnosticMarker> = emptyList()
+    private var gitChangedLines: Map<Int, String> = emptyMap()
+    private val collapsedFolds = mutableSetOf<Int>()
+    private var commentPrefix = "//"
     var onTextModified: ((String) -> Unit)? = null
     var onCursorMoved: ((Int, Int) -> Unit)? = null
 
@@ -100,6 +105,11 @@ class CodeEditorView @JvmOverloads constructor(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 if (isApplyingSpans) return
+                if (s != null) {
+                    s.getSpans(0, s.length, CollapsedFoldSpan::class.java).forEach(s::removeSpan)
+                    s.getSpans(0, s.length, CollapsedFoldForegroundSpan::class.java).forEach(s::removeSpan)
+                }
+                collapsedFolds.clear()
                 errorLineNumber = -1
                 removeCallbacks(highlightRunnable)
                 postDelayed(highlightRunnable, 45L)
@@ -110,6 +120,7 @@ class CodeEditorView @JvmOverloads constructor(
     }
 
     fun setCodeContent(content: String) {
+        collapsedFolds.clear()
         isApplyingSpans = true
         setText(content)
         isApplyingSpans = false
@@ -123,12 +134,126 @@ class CodeEditorView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setGitChangedLines(lines: Map<Int, String>) {
+        gitChangedLines = lines
+        invalidate()
+    }
+
+    fun setFileLanguage(fileName: String) {
+        commentPrefix = when (fileName.substringAfterLast('.', "").lowercase()) {
+            "py", "sh", "rb", "yml", "yaml", "toml", "ini", "r", "jl" -> "#"
+            "sql", "lua" -> "--"
+            "html", "xml", "svg" -> "<!--"
+            else -> "//"
+        }
+    }
+
     fun insertSymbolAtCursor(symbol: String) {
         val editable = text ?: return
         val start = selectionStart.coerceAtLeast(0)
         val end = selectionEnd.coerceAtLeast(0)
-        editable.replace(minOf(start, end), maxOf(start, end), symbol)
-        setSelection(minOf(start, end) + symbol.length)
+        val insertAt = minOf(start, end)
+        val selectedEnd = maxOf(start, end)
+        val typedChar = symbol.singleOrNull()
+        val closing = typedChar?.let { OPEN_TO_CLOSE[it] }
+        val current = editable.getOrNull(selectedEnd)
+        if (typedChar != null && typedChar in CLOSE_CHARS &&
+            insertAt == selectedEnd && current == typedChar
+        ) {
+            setSelection(insertAt + 1)
+        } else if (closing != null) {
+            editable.replace(insertAt, selectedEnd, "$symbol$closing")
+            setSelection(insertAt + symbol.length)
+        } else {
+            editable.replace(insertAt, selectedEnd, symbol)
+            setSelection(insertAt + symbol.length)
+        }
+    }
+
+    fun deleteBackward() {
+        val editable = text ?: return
+        val start = selectionStart.coerceAtLeast(0)
+        val end = selectionEnd.coerceAtLeast(0)
+        if (start != end) {
+            editable.delete(minOf(start, end), maxOf(start, end))
+            setSelection(minOf(start, end))
+            return
+        }
+        if (start == 0) return
+        val paired = OPEN_TO_CLOSE[editable[start - 1]] == editable.getOrNull(start)
+        val from = start - 1
+        val to = if (paired) start + 1 else start
+        editable.delete(from, to)
+        setSelection(from)
+    }
+
+    fun jumpToLine(oneBasedLine: Int) {
+        val source = text ?: return
+        val target = (oneBasedLine - 1).coerceIn(0, (layout?.lineCount ?: 1) - 1)
+        val offset = layout?.getLineStart(target)?.coerceIn(0, source.length) ?: 0
+        setSelection(offset)
+        post { bringPointIntoView(offset) }
+    }
+
+    fun currentLine(): Int = getActiveLineIndex() + 1
+
+    fun symbolLines(): List<Pair<String, Int>> {
+        val source = text?.toString().orEmpty()
+        val symbols = mutableListOf<Pair<String, Int>>()
+        val regex = Regex("""^\s*(?:(?:public|private|protected|internal|static|async|export|fun|def|fn|class|interface|object|struct|enum|function)\s+)+([A-Za-z_$][\w$]*)""")
+        source.lineSequence().forEachIndexed { index, line ->
+            regex.find(line)?.groupValues?.getOrNull(1)?.let { symbols += it to index + 1 }
+        }
+        return symbols
+    }
+
+    fun duplicateCurrentLine() = transformCurrentLine { line -> listOf(line, line) }
+
+    fun toggleCommentCurrentLine() {
+        transformCurrentLine { line ->
+            if (line.trimStart().startsWith(commentPrefix)) {
+                val indent = line.takeWhile { it.isWhitespace() }
+                listOf(indent + line.trimStart().removePrefix(commentPrefix).removePrefix(" "))
+            } else {
+                val indent = line.takeWhile { it.isWhitespace() }
+                listOf(indent + commentPrefix + " " + line.trimStart())
+            }
+        }
+    }
+
+    fun moveCurrentLine(direction: Int) {
+        if (direction != -1 && direction != 1) return
+        val source = text?.toString() ?: return
+        val lines = source.split('\n').toMutableList()
+        val active = getActiveLineIndex().coerceIn(lines.indices)
+        val target = active + direction
+        if (target !in lines.indices) return
+        val column = (selectionStart - (layout?.getLineStart(active) ?: 0)).coerceAtLeast(0)
+        val current = lines[active]
+        lines[active] = lines[target]
+        lines[target] = current
+        setCodeContent(lines.joinToString("\n"))
+        setSelection(offsetForLine(lines, target) + column.coerceAtMost(lines[target].length))
+        onTextModified?.invoke(text?.toString().orEmpty())
+    }
+
+    fun formatCode() {
+        val source = text?.toString() ?: return
+        val formatted = source.lines().joinToString("\n") { it.trimEnd() }
+        if (formatted != source) {
+            setCodeContent(formatted)
+            onTextModified?.invoke(formatted)
+        }
+    }
+
+    fun selectNextOccurrence() {
+        val source = text ?: return
+        val start = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
+        val end = maxOf(selectionStart, selectionEnd).coerceAtMost(source.length)
+        val selected = source.subSequence(start, end).toString().takeIf { it.isNotBlank() }
+            ?: return
+        val next = source.indexOf(selected, end).takeIf { it >= 0 } ?: source.indexOf(selected)
+        if (next >= 0 && (next < start || next >= end)) setSelection(next, next + selected.length)
     }
 
     fun highlightErrorLine(oneBasedLine: Int) {
@@ -163,7 +288,40 @@ class CodeEditorView @JvmOverloads constructor(
                 return true
             }
         }
+        val typed = event?.unicodeChar?.takeIf { it != 0 }?.toChar()
+        if (typed != null && typed in OPEN_TO_CLOSE.keys) {
+            insertSymbolAtCursor(typed.toString())
+            return true
+        }
+        if (typed != null && typed in CLOSE_CHARS) {
+            val editable = text
+            val cursor = selectionStart.coerceAtLeast(0)
+            if (editable != null && cursor < editable.length && editable[cursor] == typed) {
+                setSelection(cursor + 1)
+                return true
+            }
+        }
+        if (keyCode == android.view.KeyEvent.KEYCODE_DEL && selectionStart == selectionEnd && selectionStart > 0) {
+            val editable = text ?: return super.onKeyDown(keyCode, event)
+            val cursor = selectionStart
+            if (cursor < editable.length && OPEN_TO_CLOSE[editable[cursor - 1]] == editable[cursor]) {
+                editable.delete(cursor - 1, cursor + 1)
+                setSelection(cursor - 1)
+                return true
+            }
+        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_UP && event.x < gutterWidthPx && layout != null) {
+            val line = layout?.getLineForVertical((event.y - totalPaddingTop).toInt()) ?: -1
+            if (line in foldableLines()) {
+                toggleFold(line)
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -238,13 +396,110 @@ class CodeEditorView @JvmOverloads constructor(
         if (textLayout != null) {
             val activeLine = getActiveLineIndex()
             val rightX = gutterWidthPx - (8f * density)
+            val foldable = foldableLines()
+            val collapsed = collapsedFoldEndLines()
             for (line in 0 until textLayout.lineCount) {
+                if (line in collapsed) continue
                 val baseline = (textLayout.getLineBaseline(line) + totalPaddingTop).toFloat()
                 val paint = if (line == activeLine) activeLineNumberPaint else lineNumberPaint
                 canvas.drawText((line + 1).toString(), rightX, baseline, paint)
+                if (line in foldable) {
+                    canvas.drawText(if (line in collapsedFolds) ">" else "v", 5f * density, baseline, activeLineNumberPaint)
+                }
+                gitChangedLines[line + 1]?.let { marker ->
+                    val markerPaint = Paint().apply {
+                        color = if (marker == "+") COLOR_GIT_ADDED else COLOR_GIT_MODIFIED
+                        strokeWidth = 3f * density
+                    }
+                    canvas.drawLine(1.5f * density, textLayout.getLineTop(line) + totalPaddingTop.toFloat(),
+                        1.5f * density, textLayout.getLineBottom(line) + totalPaddingTop.toFloat(), markerPaint)
+                }
             }
         }
     }
+
+    private fun transformCurrentLine(transform: (String) -> List<String>) {
+        val editable = text ?: return
+        val line = getActiveLineIndex()
+        val start = layout?.getLineStart(line) ?: 0
+        val end = layout?.getLineEnd(line)?.let { if (it > start && editable[it - 1] == '\n') it - 1 else it }
+            ?: editable.length
+        val lines = transform(editable.subSequence(start, end).toString())
+        val replacement = lines.joinToString("\n")
+        editable.replace(start, end, replacement)
+        setSelection((start + replacement.length).coerceAtMost(editable.length))
+    }
+
+    private fun toggleFold(line: Int) {
+        val range = foldableLines()[line] ?: return
+        val source = text ?: return
+        val layout = layout ?: return
+        if (line + 1 >= layout.lineCount) return
+        val closeLine = layout.getLineForOffset(range)
+        val start = layout.getLineStart(line + 1)
+        val end = layout.getLineStart(closeLine)
+        if (end <= start) return
+        if (collapsedFolds.remove(line)) {
+            source.getSpans(start, end, CollapsedFoldSpan::class.java).forEach(source::removeSpan)
+            source.getSpans(start, end, CollapsedFoldForegroundSpan::class.java).forEach(source::removeSpan)
+        } else {
+            collapsedFolds += line
+            source.setSpan(CollapsedFoldSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            source.setSpan(CollapsedFoldForegroundSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        invalidate()
+    }
+
+    private fun foldableLines(): Map<Int, Int> {
+        val source = text?.toString().orEmpty()
+        val result = mutableMapOf<Int, Int>()
+        var index = 0
+        var line = 0
+        while (index < source.length) {
+            if (source[index] == '{') {
+                val close = findMatchingBracket(source, index + 1)?.takeIf { source[it.second] == '}' }?.second
+                if (close != null && close > index) result[line] = close
+            }
+            if (source[index] == '\n') line++
+            index++
+        }
+        return result
+    }
+
+    private fun collapsedFoldEndLines(): Set<Int> {
+        val layout = layout ?: return emptySet()
+        val foldable = foldableLines()
+        return collapsedFolds.mapNotNull { openLine ->
+            foldable[openLine]?.let(layout::getLineForOffset)
+        }.flatMap { endLine ->
+            val startLine = collapsedFolds.firstOrNull { key ->
+                foldable[key]?.let(layout::getLineForOffset) == endLine
+            } ?: return@flatMap emptyList()
+            (startLine + 1 until endLine).toList()
+        }.toSet()
+    }
+
+    private fun offsetForLine(lines: List<String>, line: Int): Int =
+        lines.take(line).sumOf { it.length + 1 }
+
+    private class CollapsedFoldSpan : LineHeightSpan {
+        override fun chooseHeight(
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            spanstartv: Int,
+            v: Int,
+            fm: Paint.FontMetricsInt
+        ) {
+            fm.top = 0
+            fm.ascent = 0
+            fm.descent = 0
+            fm.bottom = 0
+            fm.leading = 0
+        }
+    }
+
+    private class CollapsedFoldForegroundSpan : ForegroundColorSpan(Color.BLACK)
 
     private fun getActiveLineIndex(): Int {
         val pos = selectionStart.coerceAtLeast(0)
@@ -360,6 +615,10 @@ class CodeEditorView @JvmOverloads constructor(
         private val COLOR_TYPE = Color.parseColor("#4EC9B0")
         private val COLOR_VARIABLE = Color.parseColor("#9CDCFE")
         private val COLOR_BRACKET_BG = Color.parseColor("#000000")
+        private val COLOR_GIT_ADDED = Color.parseColor("#4CAF50")
+        private val COLOR_GIT_MODIFIED = Color.parseColor("#569CD6")
+        private val OPEN_TO_CLOSE = mapOf('(' to ')', '{' to '}', '[' to ']', '"' to '"', '\'' to '\'')
+        private val CLOSE_CHARS = setOf(')', '}', ']', '"', '\'')
 
         private val KEYWORDS = setOf(
             "package", "import", "class", "interface", "object", "data", "sealed", "enum",

@@ -4,10 +4,16 @@ import com.omnicodespace.ide.security.SecureTokenVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.diff.DiffFormatter
+import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.RepositoryBuilder
+import org.eclipse.jgit.treewalk.CanonicalTreeParser
+import org.eclipse.jgit.treewalk.FileTreeIterator
+import org.eclipse.jgit.revwalk.RevWalk
 import org.eclipse.jgit.transport.URIish
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 import java.io.File
+import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -58,6 +64,90 @@ class GitSyncEngine @Inject constructor(
                     status.changed.forEach { put(it, "M") }
                     status.modified.forEach { put(it, "M") }
                     status.untracked.forEach { put(it, "U") }
+                    status.removed.forEach { put(it, "D") }
+                    status.missing.forEach { put(it, "D") }
+                }
+            }
+        }
+
+    suspend fun getFileLineDiff(workspaceDir: File, relativePath: String): Map<Int, String> =
+        withContext(Dispatchers.IO) {
+            val git = initOrOpen(workspaceDir)
+            git.use {
+                val repository = git.repository
+                val headId = repository.resolve(Constants.HEAD) ?: return@withContext emptyMap()
+                RevWalk(repository).use { walk ->
+                    val head = walk.parseCommit(headId)
+                    val reader = repository.newObjectReader()
+                    val oldTree = try {
+                        CanonicalTreeParser().apply { reset(reader, head.tree) }
+                    } finally {
+                        reader.close()
+                    }
+                    val formatter = DiffFormatter(ByteArrayOutputStream()).apply {
+                        setRepository(repository)
+                        setDetectRenames(true)
+                    }
+                    try {
+                        val output = linkedMapOf<Int, String>()
+                        formatter.scan(oldTree, FileTreeIterator(repository))
+                            .filter { it.newPath == relativePath || it.oldPath == relativePath }
+                            .forEach { entry ->
+                                val patch = ByteArrayOutputStream()
+                                formatter.format(patch, entry)
+                                var currentLine = 0
+                                patch.toString(Charsets.UTF_8.name()).lineSequence().forEach { line ->
+                                    val hunk = Regex("""@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@""").find(line)
+                                    if (hunk != null) {
+                                        currentLine = hunk.groupValues[1].toInt()
+                                    } else when {
+                                        line.startsWith("+++") || line.startsWith("---") -> Unit
+                                        line.startsWith("+") -> {
+                                            output[currentLine.coerceAtLeast(1)] = "+"
+                                            currentLine++
+                                        }
+                                        line.startsWith("-") -> {
+                                            output.putIfAbsent(currentLine.coerceAtLeast(1), "~")
+                                        }
+                                        line.startsWith(" ") -> currentLine++
+                                    }
+                                }
+                            }
+                        output
+                    } finally {
+                        formatter.close()
+                    }
+                }
+            }
+        }
+
+    suspend fun getFileDiffPatch(workspaceDir: File, relativePath: String): String =
+        withContext(Dispatchers.IO) {
+            val git = initOrOpen(workspaceDir)
+            git.use {
+                val repository = git.repository
+                val headId = repository.resolve(Constants.HEAD) ?: return@withContext ""
+                RevWalk(repository).use { walk ->
+                    val head = walk.parseCommit(headId)
+                    val reader = repository.newObjectReader()
+                    val oldTree = try {
+                        CanonicalTreeParser().apply { reset(reader, head.tree) }
+                    } finally {
+                        reader.close()
+                    }
+                    val output = ByteArrayOutputStream()
+                    val formatter = DiffFormatter(output).apply {
+                        setRepository(repository)
+                        setDetectRenames(true)
+                    }
+                    try {
+                        formatter.scan(oldTree, FileTreeIterator(repository))
+                            .filter { it.newPath == relativePath || it.oldPath == relativePath }
+                            .forEach { formatter.format(output, it) }
+                        output.toString(Charsets.UTF_8.name())
+                    } finally {
+                        formatter.close()
+                    }
                 }
             }
         }
@@ -65,6 +155,10 @@ class GitSyncEngine @Inject constructor(
     suspend fun stageAll(workspaceDir: File): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching<Unit> {
             initOrOpen(workspaceDir).use { git ->
+                val deleted = git.status().call().missing
+                deleted.forEach { path ->
+                    git.rm().addFilepattern(path).call()
+                }
                 git.add().addFilepattern(".").call()
             }
             Unit

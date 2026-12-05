@@ -34,7 +34,8 @@ class ToolchainAdapter(
         val spec = row.spec
 
         holder.tvName.text = spec.name
-        holder.tvMeta.text = "v${spec.version} · ~${spec.sizeEstimateMb} MB · ${spec.vendorLabel}"
+        val estimatedSize = if (spec.sizeEstimateMb > 0) " · ~${spec.sizeEstimateMb} MB" else ""
+        holder.tvMeta.text = "${spec.category} · v${spec.version}$estimatedSize · ${spec.vendorLabel}"
         holder.tvUrl.text = spec.downloadUrl
 
         if (row.statusText.isNullOrBlank()) {
@@ -43,6 +44,7 @@ class ToolchainAdapter(
             holder.tvStatus.visibility = View.VISIBLE
             holder.tvStatus.text = row.statusText
         }
+        val sourceOnly = spec.name.contains("(source archive)", ignoreCase = true)
 
         if (row.isWorking) {
             holder.progressBar.visibility = View.VISIBLE
@@ -51,6 +53,7 @@ class ToolchainAdapter(
             holder.btnAction.isEnabled = false
             holder.btnAction.setBackgroundResource(R.drawable.bg_window_unfocused)
             holder.btnAction.setTextColor(holder.itemView.context.getColor(R.color.omni_pure_white))
+            holder.btnAction.setOnClickListener(null)
         } else if (row.isInstalled) {
             holder.progressBar.visibility = View.GONE
             holder.btnAction.text = "Remove"
@@ -58,6 +61,17 @@ class ToolchainAdapter(
             holder.btnAction.setBackgroundResource(R.drawable.bg_window_unfocused)
             holder.btnAction.setTextColor(holder.itemView.context.getColor(R.color.omni_pure_white))
             holder.btnAction.setOnClickListener { onUninstallClick(spec) }
+        } else if (sourceOnly) {
+            holder.progressBar.visibility = View.GONE
+            holder.btnAction.text = "Source only"
+            holder.btnAction.isEnabled = false
+            holder.btnAction.setBackgroundResource(R.drawable.bg_window_unfocused)
+            holder.btnAction.setTextColor(holder.itemView.context.getColor(R.color.omni_muted_text))
+            holder.btnAction.setOnClickListener(null)
+            if (row.statusText.isNullOrBlank()) {
+                holder.tvStatus.visibility = View.VISIBLE
+                holder.tvStatus.text = "Source archive requires a native build; it is not an executable runtime."
+            }
         } else {
             holder.progressBar.visibility = View.GONE
             holder.btnAction.text = "Install"

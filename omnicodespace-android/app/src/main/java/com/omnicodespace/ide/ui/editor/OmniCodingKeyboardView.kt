@@ -519,6 +519,13 @@ class OmniCodingKeyboardView @JvmOverloads constructor(
 
     private fun insert(value: String) {
         val editor = targetEditor ?: return
+        if (editor is CodeEditorView &&
+            value.singleOrNull()?.let { it in setOf('(', '{', '[', ')', '}', ']', '"', '\'') } == true
+        ) {
+            editor.insertSymbolAtCursor(value)
+            selecting = false
+            return
+        }
         val start = editor.selectionStart.coerceAtLeast(0)
         val end = editor.selectionEnd.coerceAtLeast(0)
         editor.text?.replace(minOf(start, end), maxOf(start, end), value)
@@ -528,6 +535,11 @@ class OmniCodingKeyboardView @JvmOverloads constructor(
 
     private fun deleteBeforeCursor() {
         val editor = targetEditor ?: return
+        if (editor is CodeEditorView) {
+            editor.deleteBackward()
+            selecting = false
+            return
+        }
         val start = editor.selectionStart.coerceAtLeast(0)
         val end = editor.selectionEnd.coerceAtLeast(0)
         val from = if (start == end) (start - 1).coerceAtLeast(0) else minOf(start, end)

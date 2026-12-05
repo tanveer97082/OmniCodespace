@@ -1,6 +1,8 @@
 package com.omnicodespace.ide.ui
 
 import android.content.ComponentName
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -26,6 +28,7 @@ import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -61,6 +64,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import com.omnicodespace.ide.BuildConfig
 import com.omnicodespace.ide.R
 import com.omnicodespace.ide.data.agents.AgentSwarmOrchestrator
+import com.omnicodespace.ide.data.diagnostics.AppDiagnosticsLogger
 import com.omnicodespace.ide.data.ai.AiChatStreamClient
 import com.omnicodespace.ide.data.ai.AiStreamEvent
 import com.omnicodespace.ide.data.ai.AiUsageStats
@@ -104,6 +108,8 @@ import com.omnicodespace.ide.ui.ai.FloatingAiWorkerView
 import com.omnicodespace.ide.ui.auth.AuthUiState
 import com.omnicodespace.ide.ui.auth.AuthViewModel
 import com.omnicodespace.ide.ui.editor.CodeEditorView
+import com.omnicodespace.ide.ui.editor.EditorRecoveryManager
+import com.omnicodespace.ide.ui.editor.EditorTab
 import com.omnicodespace.ide.ui.editor.EditorViewModel
 import com.omnicodespace.ide.ui.editor.OmniCodingKeyboardView
 import com.omnicodespace.ide.ui.explorer.ExplorerAdapter
@@ -113,6 +119,7 @@ import com.omnicodespace.ide.ui.templates.TemplatePickerDialogFragment
 import com.omnicodespace.ide.ui.templates.TemplatePickerHost
 import com.omnicodespace.ide.ui.terminal.NativeTerminalView
 import com.omnicodespace.ide.ui.toolchains.ToolchainAdapter
+import com.omnicodespace.ide.ui.toolchains.ToolchainCatalogControls
 import com.omnicodespace.ide.ui.toolchains.ToolchainViewModel
 import com.omnicodespace.ide.ui.window.FloatingWindowManager
 import com.omnicodespace.ide.util.QrCodeGenerator
@@ -174,12 +181,15 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     @Inject lateinit var workspaceSyncRepository: WorkspaceSyncRepository
     @Inject lateinit var appUpdateManager: AppUpdateManager
     @Inject lateinit var aiSessionDao: AiSessionDao
+    @Inject lateinit var diagnosticsLogger: AppDiagnosticsLogger
+    @Inject lateinit var editorRecoveryManager: EditorRecoveryManager
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var windowManager: FloatingWindowManager
     private lateinit var btnOverflowMenu: View
 
     private var codeEditorView: CodeEditorView? = null
+    private var activeCodeEditorView: CodeEditorView? = null
     private var editorFindReplaceBarView: View? = null
     private var editorReplaceRowView: View? = null
     private var editorFindInputView: EditText? = null
@@ -205,6 +215,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private var latestBuildArtifact: File? = null
     private var savePickerDirectory: File? = null
     private var pendingExternalSaveName: String? = null
+    private var pendingDiagnosticsExport = ""
 
     private val importFilesLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -239,6 +250,22 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
     private val exportZipLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) exportWorkspaceZip(uri)
+        }
+    private val diagnosticsExportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            if (uri != null) {
+                try {
+                    contentResolver.openOutputStream(uri, "wt")
+                        ?.bufferedWriter()
+                        ?.use { it.write(pendingDiagnosticsExport) }
+                        ?: throw IOException("Could not open the selected log destination.")
+                    Toast.makeText(this, "Log exported", Toast.LENGTH_SHORT).show()
+                } catch (error: IOException) {
+                    Toast.makeText(this, "Log export failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                } catch (error: SecurityException) {
+                    Toast.makeText(this, "Log export permission denied.", Toast.LENGTH_LONG).show()
+                }
+            }
         }
 
     private var terminalService: TerminalForegroundService? = null
@@ -304,6 +331,20 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 Toast.makeText(this@WorkspaceActivity, "Saved $fileName", Toast.LENGTH_SHORT).show()
             }
         }
+        restoreEditorRecoveryJournal()
+        lifecycleScope.launch {
+            while (isActive) {
+                delay(3_000)
+                val tabs = editorViewModel.state.value.tabs
+                withContext(Dispatchers.IO) {
+                    try {
+                        editorRecoveryManager.save(tabs)
+                    } catch (error: IOException) {
+                        diagnosticsLogger.record("EDITOR", "Could not write editor recovery journal.", error)
+                    }
+                }
+            }
+        }
 
         // Background initial whole-repo symbol indexing + LSP scan
         lifecycleScope.launch {
@@ -327,6 +368,18 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
         if (hasFocus) enableImmersiveFullscreen()
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_P &&
+            event.isCtrlPressed &&
+            event.isShiftPressed
+        ) {
+            openCommandPalette()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onDestroy() {
         mcpHostManager.shutdownAll()
         if (terminalServiceBound) {
@@ -338,6 +391,55 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             hostServiceBound = false
         }
         super.onDestroy()
+    }
+
+    private fun restoreEditorRecoveryJournal() {
+        lifecycleScope.launch {
+            val recovered = withContext(Dispatchers.IO) {
+                try {
+                    val workspaceRoot = localWorkspaceManager.localWorkspaceRoot.canonicalPath
+                    editorRecoveryManager.load().filter { tab ->
+                        if (tab.isUntitled) true
+                        else {
+                            val file = File(tab.filePath)
+                            val canonical = file.canonicalPath
+                            canonical.startsWith("$workspaceRoot${File.separator}") &&
+                                (!file.isFile || file.readText() != tab.content)
+                        }
+                    }
+                } catch (error: Exception) {
+                    diagnosticsLogger.record("EDITOR", "Could not load editor recovery journal.", error)
+                    emptyList()
+                }
+            }
+            if (recovered.isEmpty()) {
+                withContext(Dispatchers.IO) {
+                    try {
+                        editorRecoveryManager.clear()
+                    } catch (error: IOException) {
+                        diagnosticsLogger.record("EDITOR", "Could not clear obsolete recovery journal.", error)
+                    }
+                }
+                return@launch
+            }
+            AlertDialog.Builder(this@WorkspaceActivity)
+                .setTitle("Recover editor buffers?")
+                .setMessage("${recovered.size} editor buffer(s) differ from saved files. Restore them?")
+                .setNegativeButton("Discard") { _, _ ->
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        try {
+                            editorRecoveryManager.clear()
+                        } catch (error: IOException) {
+                            diagnosticsLogger.record("EDITOR", "Could not discard recovery journal.", error)
+                        }
+                    }
+                }
+                .setPositiveButton("Restore") { _, _ ->
+                    editorViewModel.restoreRecoveredTabs(recovered)
+                    openEditorFloatingWindow()
+                }
+                .show()
+        }
     }
 
     private fun startAndBindServices() {
@@ -437,6 +539,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
             }
         }
+        findViewById<View>(R.id.btnTopCommandPalette).setOnClickListener { openCommandPalette() }
 
         // 5) Undo (↶) & Redo (↷) between Terminal and ⋮
         btnTopUndo.setOnClickListener { editorViewModel.undo() }
@@ -547,6 +650,26 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             is AuthUiState.Authenticated -> "Workspace Mode (Cloud)"
             else -> "Workspace Mode (Local)"
         }
+        menuView.findViewById<TextView>(R.id.menuDiagnostics).apply {
+            if (diagnosticsLogger.hasUnseenCrashReport()) {
+                text = SpannableStringBuilder("App Logs & Crash Reports  !").apply {
+                    setSpan(
+                        ForegroundColorSpan(Color.parseColor("#F44336")),
+                        length - 1,
+                        length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            setOnClickListener {
+                popup.dismiss()
+                openDiagnosticsLogsDialog()
+            }
+        }
+        menuView.findViewById<View>(R.id.menuCommandPalette).setOnClickListener {
+            popup.dismiss()
+            openCommandPalette()
+        }
 
         // 1. EDITOR TOOLS
         menuView.findViewById<View>(R.id.menuSaveFile).setOnClickListener {
@@ -620,6 +743,10 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             popup.dismiss()
             handleCloudSyncAction()
         }
+        menuView.findViewById<View>(R.id.menuSourceControl).setOnClickListener {
+            popup.dismiss()
+            openGitSourceControlDialog()
+        }
         menuView.findViewById<View>(R.id.menuSettings).setOnClickListener {
             popup.dismiss()
             openSettingsDialog()
@@ -632,9 +759,306 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                 authViewModel.signInWithNativeGoogle(this)
             }
         }
-
         popup.showAsDropDown(anchor, 0, (4 * density).toInt(), Gravity.END)
     }
+
+        private fun openDiagnosticsLogsDialog() {
+            val content = LayoutInflater.from(this).inflate(R.layout.layout_diagnostics_logs, null)
+            val logView = content.findViewById<TextView>(R.id.tvDiagnosticsLogContent)
+            val tabs = listOf(
+                content.findViewById<TextView>(R.id.diagnosticsTabCrash),
+                content.findViewById<TextView>(R.id.diagnosticsTabRuntime),
+                content.findViewById<TextView>(R.id.diagnosticsTabBuild)
+            )
+            var selectedTab = 0
+            val dialog = AlertDialog.Builder(this)
+                .setView(content)
+                .setPositiveButton("Close", null)
+                .create()
+
+            fun currentLog(): String = when (selectedTab) {
+                0 -> diagnosticsLogger.crashReports().joinToString("\n\n") { report ->
+                    "${report.name}\n${diagnosticsLogger.readCrashReport(report)}"
+                }.ifBlank { "No crash reports have been recorded." }
+                1 -> diagnosticsLogger.runtimeLogs().ifBlank { "No runtime or network errors have been recorded." }
+                else -> diagnosticsLogger.buildAndLspLogs().ifBlank { "No build or LSP errors have been recorded." }
+            }
+
+            fun refresh() {
+                tabs.forEachIndexed { index, tab ->
+                    val active = index == selectedTab
+                    tab.setBackgroundResource(if (active) R.drawable.bg_white_button else R.drawable.bg_window_unfocused)
+                    tab.setTextColor(getColor(if (active) R.color.omni_pitch_black else R.color.omni_pure_white))
+                }
+                logView.text = try {
+                    currentLog()
+                } catch (error: IOException) {
+                    "Could not read the selected log: ${error.localizedMessage}"
+                } catch (error: SecurityException) {
+                    "Permission denied while reading the selected log."
+                }
+            }
+
+            tabs.forEachIndexed { index, tab ->
+                tab.setOnClickListener {
+                    selectedTab = index
+                    refresh()
+                }
+            }
+            content.findViewById<View>(R.id.btnDiagnosticsCopy).setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("OmniCodespace log", currentLog()))
+                Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
+            }
+            content.findViewById<View>(R.id.btnDiagnosticsExport).setOnClickListener {
+                pendingDiagnosticsExport = currentLog()
+                diagnosticsExportLauncher.launch("omnicodespace-${listOf("crash", "runtime", "build-lsp")[selectedTab]}.log")
+            }
+            content.findViewById<View>(R.id.btnDiagnosticsClear).setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setMessage("Clear the selected log records?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ ->
+                        if (selectedTab == 0) diagnosticsLogger.clearCrashReports()
+                        else diagnosticsLogger.clearRuntimeLogs()
+                        diagnosticsLogger.markCrashReportsViewed()
+                        refresh()
+                    }
+                    .show()
+            }
+            content.findViewById<View>(R.id.btnDiagnosticsSendAi).setOnClickListener {
+                val logText = currentLog().takeLast(20_000)
+                if (logText.isBlank()) {
+                    Toast.makeText(this, "There are no logs to send.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                openFloatingAiWorkerWindow()
+                val worker = floatingAiWorkerView ?: return@setOnClickListener
+                worker.selectMode(FloatingAiMode.FIX_ERROR)
+                worker.selectScope(AiContextScope.WHOLE_REPO)
+                worker.setPromptAndSubmit(
+                    "Analyze these OmniCodespace app diagnostics. Identify likely root cause and a safe fix. " +
+                        "Do not repeat credentials or sensitive values if present.\n\n```text\n$logText\n```"
+                )
+            }
+            refresh()
+            diagnosticsLogger.markCrashReportsViewed()
+            dialog.show()
+        }
+
+        private data class CommandPaletteAction(
+            val label: String,
+            val detail: String,
+            val run: () -> Unit
+        )
+
+        private fun openCommandPalette() {
+            val view = LayoutInflater.from(this).inflate(R.layout.layout_command_palette, null)
+            val search = view.findViewById<EditText>(R.id.etCommandPaletteSearch)
+            val results = view.findViewById<RecyclerView>(R.id.rvCommandPaletteResults)
+            val actions = mutableListOf<CommandPaletteAction>()
+            actions += listOf(
+                CommandPaletteAction("Save Active File", "Editor · Save", ::saveActiveEditorFileWithLsp),
+                CommandPaletteAction("Save As", "Editor · Choose a destination", ::openSaveAsDialog),
+                CommandPaletteAction("Find in File", "Editor · Search current file") { openInlineEditorFind(false) },
+                CommandPaletteAction("Find and Replace", "Editor · Replace matches") { openInlineEditorFind(true) },
+                CommandPaletteAction("Undo", "Editor · Undo last edit") { editorViewModel.undo() },
+                CommandPaletteAction("Redo", "Editor · Redo last edit") { editorViewModel.redo() },
+                CommandPaletteAction("Toggle Terminal", "Workspace · Show or hide terminal") {
+                    findViewById<View>(R.id.btnTopToggleTerminal).performClick()
+                },
+                CommandPaletteAction("Toggle Coding Keyboard", "Workspace · OmniCodingKeyboard") {
+                    findViewById<View>(R.id.btnTopToggleCodingKeyboard).performClick()
+                },
+                CommandPaletteAction("App Logs and Crash Reports", "Diagnostics · Runtime, crashes, build/LSP") {
+                    openDiagnosticsLogsDialog()
+                },
+                CommandPaletteAction("Toolchains and Runtimes", "Environment · Search runtime catalog") {
+                    openToolchainsFloatingWindow()
+                },
+                CommandPaletteAction("Git Source Control", "Git · Status, stage, commit, branch diff") {
+                    openGitSourceControlDialog()
+                },
+                CommandPaletteAction("Settings", "Workspace · Account and app settings", ::openSettingsDialog),
+                CommandPaletteAction("Git Status", "Git · git status --short") {
+                    openTerminalFloatingWindow()
+                    terminalView?.runCommandInActiveSession("git status --short")
+                },
+                CommandPaletteAction("Git Diff Summary", "Git · git diff --stat") {
+                    openTerminalFloatingWindow()
+                    terminalView?.runCommandInActiveSession("git diff --stat")
+                }
+            )
+            editorViewModel.state.value.tabs.forEachIndexed { index, tab ->
+                actions += CommandPaletteAction("File: ${tab.fileName}", tab.filePath) {
+                    editorViewModel.selectTab(index)
+                    openEditorFloatingWindow(File(tab.filePath).takeIf { it.isFile })
+                }
+            }
+            workspaceViewModel.nodes.value.filterNot { it.isDirectory }.forEach { node ->
+                actions += CommandPaletteAction("File: ${node.file.name}", node.relativePath) {
+                    editorViewModel.openFile(node.file)
+                    openEditorFloatingWindow(node.file)
+                }
+            }
+
+            actions += CommandPaletteAction("Go to Line / Symbol", "Editor · Navigate current file") {
+                activeCodeEditorView?.let(::openGoToLineSymbol)
+            }
+            actions += CommandPaletteAction("Duplicate Line", "Editor · Duplicate current line") {
+                activeCodeEditorView?.duplicateCurrentLine()
+            }
+            actions += CommandPaletteAction("Toggle Line Comment", "Editor · Comment or uncomment") {
+                activeCodeEditorView?.toggleCommentCurrentLine()
+            }
+            actions += CommandPaletteAction("Move Line Up", "Editor · Move current line up") {
+                activeCodeEditorView?.moveCurrentLine(-1)
+            }
+            actions += CommandPaletteAction("Move Line Down", "Editor · Move current line down") {
+                activeCodeEditorView?.moveCurrentLine(1)
+            }
+            actions += CommandPaletteAction("Format Code", "Editor · Trim trailing whitespace") {
+                activeCodeEditorView?.formatCode()
+            }
+            actions += CommandPaletteAction("Select Next Occurrence", "Editor · Extend selection to next match") {
+                activeCodeEditorView?.selectNextOccurrence()
+            }
+
+            val activeContent = editorViewModel.state.value.activeTab?.content.orEmpty()
+            val symbolPattern = Regex(
+                """(?m)^\s*(?:fun|class|interface|object|def|function|fn|struct|enum|trait)\s+([A-Za-z_$][\w$]*)"""
+            )
+            symbolPattern.findAll(activeContent).forEach { match ->
+                val symbolName = match.groupValues[1]
+                val line = activeContent.take(match.range.first).count { it == '\n' } + 1
+                actions += CommandPaletteAction("Symbol: $symbolName", "Active file · line $line") {
+                    goToEditorOffset(match.range.first)
+                }
+            }
+
+            lateinit var dialog: AlertDialog
+            var filteredActions = actions
+            val adapter = object : RecyclerView.Adapter<PaletteViewHolder>() {
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PaletteViewHolder =
+                    PaletteViewHolder(TextView(parent.context).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(12, 4, 12, 4)
+                        typeface = Typeface.MONOSPACE
+                        textSize = 12f
+                        setTextColor(getColor(R.color.omni_pure_white))
+                        setBackgroundResource(R.drawable.bg_window_unfocused)
+                    })
+
+                override fun onBindViewHolder(holder: PaletteViewHolder, position: Int) {
+                    val action = filteredActions[position]
+                    holder.text.text = "${action.label}\n${action.detail}"
+                    holder.text.setOnClickListener {
+                        dialog.dismiss()
+                        action.run()
+                    }
+                }
+
+                override fun getItemCount(): Int = filteredActions.size
+            }
+            results.layoutManager = LinearLayoutManager(this)
+            results.adapter = adapter
+            fun filter(query: String) {
+                filteredActions = actions.mapNotNull { item ->
+                    fuzzyScore(query, "${item.label} ${item.detail}")?.let { it to item }
+                }.sortedWith(compareByDescending<Pair<Int, CommandPaletteAction>> { it.first }
+                    .thenBy { it.second.label })
+                    .take(100)
+                    .map { it.second }
+                adapter.notifyDataSetChanged()
+            }
+            search.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = filter(s?.toString().orEmpty())
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+            search.setOnEditorActionListener { _, _, _ ->
+                filteredActions.firstOrNull()?.let { action ->
+                    dialog.dismiss()
+                    action.run()
+                }
+                true
+            }
+            dialog = AlertDialog.Builder(this).setView(view).setNegativeButton("Close", null).create()
+            filter("")
+            dialog.show()
+            dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+            search.requestFocus()
+        }
+
+        private class PaletteViewHolder(val text: TextView) : RecyclerView.ViewHolder(text)
+
+        private fun fuzzyScore(query: String, candidate: String): Int? {
+            val needle = query.trim().lowercase()
+            val haystack = candidate.lowercase()
+            if (needle.isBlank()) return 0
+            if (haystack == needle) return 300
+            if (haystack.startsWith(needle)) return 200
+            if (haystack.contains(needle)) return 100
+            var matchIndex = 0
+            var score = 0
+            haystack.forEachIndexed { index, char ->
+                if (matchIndex < needle.length && char == needle[matchIndex]) {
+                    score += if (index == 0 || !haystack[index - 1].isLetterOrDigit()) 4 else 1
+                    matchIndex++
+                }
+            }
+            return if (matchIndex == needle.length) score else null
+        }
+
+        private fun goToEditorOffset(offset: Int) {
+            val editor = activeCodeEditorView ?: codeEditorView ?: return
+            editor.requestFocus()
+            editor.setSelection(offset.coerceIn(0, editor.length()))
+            WindowInsetsControllerCompat(window, editor).hide(WindowInsetsCompat.Type.ime())
+        }
+
+        private fun openGoToLineSymbol(editor: CodeEditorView) {
+            val input = EditText(this).apply {
+                hint = "Line number or symbol name"
+                setTextColor(getColor(R.color.omni_pure_white))
+                setHintTextColor(getColor(R.color.omni_muted_text))
+                setSingleLine(true)
+            }
+            val symbols = editor.symbolLines()
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("Go to Line / Symbol")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Symbols (${symbols.size})") { _, _ ->
+                    if (symbols.isNotEmpty()) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Go to Symbol")
+                            .setItems(symbols.map { "${it.first} · line ${it.second}" }.toTypedArray()) { _, index ->
+                                editor.requestFocus()
+                                editor.jumpToLine(symbols[index].second)
+                            }
+                            .show()
+                    }
+                }
+                .setPositiveButton("Go", null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val target = input.text?.toString()?.trim().orEmpty()
+                    val line = target.toIntOrNull()
+                        ?: symbols.firstOrNull { it.first.equals(target, ignoreCase = true) }?.second
+                    if (line == null || line < 1) {
+                        input.error = "Enter a valid line number or symbol."
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    editor.requestFocus()
+                    editor.jumpToLine(line)
+                }
+            }
+            dialog.show()
+        }
 
     private fun openSettingsDialog() {
         val view = LayoutInflater.from(this).inflate(R.layout.layout_settings_updater, null)
@@ -853,6 +1277,151 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             }
             else -> authViewModel.signInWithNativeGoogle(this)
         }
+    }
+
+    private fun openGitSourceControlDialog() {
+        val content = LayoutInflater.from(this).inflate(R.layout.layout_source_control, null)
+        val branchView = content.findViewById<TextView>(R.id.tvSourceControlBranch)
+        val changesView = content.findViewById<TextView>(R.id.tvSourceControlChanges)
+        val root = localWorkspaceManager.localWorkspaceRoot
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Git Source Control")
+            .setView(content)
+            .setNegativeButton("Close", null)
+            .create()
+
+        fun refresh() {
+            lifecycleScope.launch {
+                try {
+                    val head = File(root, ".git/HEAD").takeIf { it.isFile }?.readText()?.trim().orEmpty()
+                    branchView.text = if (head.startsWith("ref: refs/heads/")) {
+                        "HEAD ↔ Working Tree · ${head.substringAfterLast('/')}"
+                    } else {
+                        "HEAD ↔ Working Tree · branch unknown"
+                    }
+                    val status = gitSyncEngine.getFileStatus(root)
+                    changesView.text = if (status.isEmpty()) {
+                        "Working tree clean."
+                    } else {
+                        status.toSortedMap().entries.joinToString("\n") { (path, code) ->
+                            "$code  $path"
+                        }
+                    }
+                } catch (error: Exception) {
+                    diagnosticsLogger.record("GIT", "Could not read repository status.", error)
+                    changesView.text = "Git status failed: ${error.localizedMessage}"
+                }
+            }
+        }
+
+        content.findViewById<View>(R.id.btnSourceControlRefresh).setOnClickListener { refresh() }
+        content.findViewById<View>(R.id.btnSourceControlStage).setOnClickListener {
+            lifecycleScope.launch {
+                gitSyncEngine.stageAll(root)
+                    .onSuccess { refresh() }
+                    .onFailure { error ->
+                        diagnosticsLogger.record("GIT", "Could not stage workspace files.", error)
+                        Toast.makeText(this@WorkspaceActivity, "Stage failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+        content.findViewById<View>(R.id.btnSourceControlDiff).setOnClickListener {
+            val active = editorViewModel.state.value.activeTab
+            val relativePath = active?.filePath?.takeIf { it.startsWith(root.canonicalPath) }
+                ?.let { File(it).canonicalPath.removePrefix(root.canonicalPath).trimStart(File.separatorChar) }
+            if (relativePath.isNullOrBlank()) {
+                AlertDialog.Builder(this)
+                    .setTitle("HEAD ↔ Working Tree")
+                    .setMessage(changesView.text.ifBlank { "Open a workspace file to view its line diff." })
+                    .setPositiveButton("Close", null)
+                    .show()
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                try {
+                    val text = gitSyncEngine.getFileDiffPatch(root, relativePath)
+                        .ifBlank { "No line changes in $relativePath." }
+                    AlertDialog.Builder(this@WorkspaceActivity)
+                        .setTitle("HEAD ↔ Working Tree · $relativePath")
+                        .setMessage(text)
+                        .setPositiveButton("Close", null)
+                        .show()
+                } catch (error: Exception) {
+                    diagnosticsLogger.record("GIT", "Could not calculate the active file diff.", error)
+                    Toast.makeText(this@WorkspaceActivity, "Diff failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        content.findViewById<View>(R.id.btnSourceControlBranch).setOnClickListener {
+            lifecycleScope.launch {
+                try {
+                    val branches = gitSyncEngine.listBranches(root)
+                    if (branches.isEmpty()) {
+                        Toast.makeText(this@WorkspaceActivity, "No local branches yet.", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    AlertDialog.Builder(this@WorkspaceActivity)
+                        .setTitle("Switch Branch")
+                        .setItems(branches.toTypedArray()) { _, index ->
+                            lifecycleScope.launch {
+                                gitSyncEngine.switchOrCreateBranch(root, branches[index])
+                                    .onSuccess {
+                                        refresh()
+                                        workspaceViewModel.refreshTree()
+                                    }
+                                    .onFailure { error ->
+                                        diagnosticsLogger.record("GIT", "Branch switch failed.", error)
+                                        Toast.makeText(this@WorkspaceActivity, "Branch switch failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } catch (error: Exception) {
+                    diagnosticsLogger.record("GIT", "Could not list repository branches.", error)
+                    Toast.makeText(this@WorkspaceActivity, "Branch list failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        content.findViewById<View>(R.id.btnSourceControlCommit).setOnClickListener {
+            val message = EditText(this).apply {
+                hint = "Commit message"
+                setTextColor(getColor(R.color.omni_pure_white))
+                setHintTextColor(getColor(R.color.omni_muted_text))
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Commit staged changes")
+                .setView(message)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Commit", null)
+                .create()
+                .also { commitDialog ->
+                    commitDialog.setOnShowListener {
+                        commitDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            val commitMessage = message.text?.toString()?.trim().orEmpty()
+                            if (commitMessage.isBlank()) {
+                                message.error = "Enter a commit message."
+                                return@setOnClickListener
+                            }
+                            commitDialog.dismiss()
+                            lifecycleScope.launch {
+                                gitSyncEngine.commit(root, commitMessage)
+                                    .onSuccess { hash ->
+                                        Toast.makeText(this@WorkspaceActivity, "Created commit $hash", Toast.LENGTH_SHORT).show()
+                                        refresh()
+                                    }
+                                    .onFailure { error ->
+                                        diagnosticsLogger.record("GIT", "Commit failed.", error)
+                                        Toast.makeText(this@WorkspaceActivity, "Commit failed: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        }
+                    }
+                    commitDialog.show()
+                }
+        }
+        dialog.setOnShowListener { refresh() }
+        dialog.show()
     }
 
     private fun openSaveAsDialog() {
@@ -1483,6 +2052,8 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         val view = LayoutInflater.from(this).inflate(R.layout.view_code_editor, null)
         val editor = view.findViewById<CodeEditorView>(R.id.codeEditorView)
+        val breadcrumbPath = view.findViewById<TextView>(R.id.tvEditorBreadcrumbPath)
+        val breadcrumbSymbol = view.findViewById<TextView>(R.id.tvEditorBreadcrumbSymbol)
         val codingKeyboard = view.findViewById<OmniCodingKeyboardView>(R.id.omniCodingKeyboard)
         val findBar = view.findViewById<View>(R.id.llEditorFindReplaceBar)
         val replaceRow = view.findViewById<View>(R.id.llEditorReplaceRow)
@@ -1504,6 +2075,26 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             editorReplaceRowView = replaceRow
             editorFindInputView = etFind
         }
+        activeCodeEditorView = editor
+        var breadcrumbTab: EditorTab? = null
+        fun updateBreadcrumb() {
+            val tab = breadcrumbTab
+            val path = tab?.filePath?.takeUnless { it.startsWith("untitled://") }
+            breadcrumbPath.text = path?.let {
+                runCatching {
+                    File(it).canonicalPath
+                        .removePrefix(localWorkspaceManager.localWorkspaceRoot.canonicalPath)
+                        .trimStart(File.separatorChar)
+                        .replace(File.separatorChar, '/')
+                }.getOrDefault(tab?.fileName.orEmpty())
+            } ?: tab?.fileName.orEmpty()
+            val currentLine = editor.currentLine()
+            val symbol = editor.symbolLines().lastOrNull { it.second <= currentLine }
+            breadcrumbSymbol.text = symbol?.let { "${it.first} · ${it.second}" } ?: ""
+        }
+        view.findViewById<View>(R.id.editorBreadcrumbBar).setOnClickListener {
+            openGoToLineSymbol(editor)
+        }
 
         editor.showSoftInputOnFocus = false
         codingKeyboard.setTargetEditor(editor)
@@ -1520,6 +2111,7 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             WindowInsetsControllerCompat(window, editor).show(WindowInsetsCompat.Type.ime())
         }
         editor.setOnClickListener {
+            activeCodeEditorView = editor
             editor.showSoftInputOnFocus = false
             WindowInsetsControllerCompat(window, editor).hide(WindowInsetsCompat.Type.ime())
             if (filePath == null) setCodingKeyboardVisible(true)
@@ -1535,12 +2127,15 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             updateContent(updated)
         }
         editor.onCursorMoved = { start, end ->
+            activeCodeEditorView = editor
+            updateBreadcrumb()
             if (filePath == null) editorViewModel.updateActiveCursor(start, end)
             else editorViewModel.updateFileCursor(filePath, start, end)
         }
         if (filePath != null) {
             editor.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
+                    activeCodeEditorView = editor
                     editorViewModel.state.value.tabs.indexOfFirst { it.filePath == filePath }
                         .takeIf { it >= 0 }
                         ?.let(editorViewModel::selectTab)
@@ -1652,13 +2247,19 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
 
         var renderedFilePath: String? = null
         var editorStateJob: Job? = null
+        var gitDiffJob: Job? = null
         return windowManager.openOrFocusWindow(
             id = windowId,
             title = file?.name?.let { "Editor · $it" } ?: "Code Editor",
             contentView = view,
             initialWidthDp = 360,
             initialHeightDp = 420,
-            onClosed = { editorStateJob?.cancel() }
+            onClosed = {
+                editorStateJob?.cancel()
+                gitDiffJob?.cancel()
+                if (activeCodeEditorView === editor) activeCodeEditorView = codeEditorView?.takeUnless { it === editor }
+                if (codeEditorView === editor) codeEditorView = null
+            }
         ).also {
             editorStateJob = lifecycleScope.launch {
                 editorViewModel.state.collect { state ->
@@ -1667,16 +2268,49 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
                     if (active == null) {
                         if (editor.text?.isNotEmpty() == true) editor.setCodeContent("")
                         editor.setLspDiagnostics(emptyList())
+                        editor.setGitChangedLines(emptyMap())
+                        breadcrumbTab = null
+                        updateBreadcrumb()
                         renderedFilePath = null
                     } else if (active.filePath != renderedFilePath || editor.text?.toString() != active.content) {
                         editor.setCodeContent(active.content)
+                        editor.setFileLanguage(active.fileName)
                         editor.setSelection(
                             active.cursorStart.coerceIn(0, editor.length()),
                             active.cursorEnd.coerceIn(0, editor.length())
                         )
                         renderedFilePath = active.filePath
+                        breadcrumbTab = active
+                        updateBreadcrumb()
                         if (active.externalUri == null) refreshActiveEditorDiagnostics(active.filePath, editor)
                         else editor.setLspDiagnostics(emptyList())
+                    }
+                    if (active != null) {
+                        breadcrumbTab = active
+                        updateBreadcrumb()
+                        if (state.activeTab?.filePath == active.filePath) activeCodeEditorView = editor
+                        gitDiffJob?.cancel()
+                        editor.setGitChangedLines(emptyMap())
+                        gitDiffJob = lifecycleScope.launch {
+                            delay(300)
+                            try {
+                                val rootPath = localWorkspaceManager.localWorkspaceRoot.canonicalPath
+                                val absolute = File(active.filePath).canonicalPath
+                                if (active.externalUri != null || !absolute.startsWith("$rootPath${File.separator}")) {
+                                    editor.setGitChangedLines(emptyMap())
+                                } else {
+                                    val relative = absolute.removePrefix("$rootPath${File.separator}")
+                                        .replace(File.separatorChar, '/')
+                                    editor.setGitChangedLines(gitSyncEngine.getFileLineDiff(
+                                        localWorkspaceManager.localWorkspaceRoot,
+                                        relative
+                                    ))
+                                }
+                            } catch (error: Exception) {
+                                diagnosticsLogger.record("GIT", "Could not update editor diff gutter.", error)
+                                editor.setGitChangedLines(emptyMap())
+                            }
+                        }
                     }
                 }
             }
@@ -1737,12 +2371,16 @@ class WorkspaceActivity : AppCompatActivity(), TemplatePickerHost {
             },
             onUninstallClick = { spec -> toolchainViewModel.uninstallToolchain(spec) }
         )
+        ToolchainCatalogControls.attach(view, toolchainViewModel, adapter) { spec ->
+            terminalService?.sessionManager?.exportUpdatedPathToAllSessions()
+            Toast.makeText(this, "Installed and verified ${spec.name}", Toast.LENGTH_SHORT).show()
+        }
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
 
         lifecycleScope.launch {
             toolchainViewModel.items.collect { list ->
-                adapter.submitList(list)
+                adapter.submitList(toolchainViewModel.filterItems(list))
             }
         }
 

@@ -32,6 +32,70 @@
             android:textSize="11sp" />
     </LinearLayout>
 
+    <EditText
+        android:id="@+id/etToolchainSearch"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginHorizontal="10dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_window_unfocused"
+        android:fontFamily="monospace"
+        android:hint="Search runtimes, binaries, vendors…"
+        android:inputType="text"
+        android:paddingHorizontal="10dp"
+        android:singleLine="true"
+        android:textColor="@color/omni_pure_white"
+        android:textColorHint="@color/omni_muted_text"
+        android:textSize="12sp" />
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:clipToPadding="false"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/llToolchainCategories"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp" />
+    </HorizontalScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <TextView
+            android:id="@+id/btnCustomBinary"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="+ Custom Binary / Script"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnInstallPackage"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_window_unfocused"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:text="Install pip / npm / cargo"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
+    </LinearLayout>
+
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"

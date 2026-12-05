@@ -9,6 +9,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 
 import java.io.BufferedInputStream;
@@ -25,7 +26,7 @@ import java.security.NoSuchAlgorithmException;
 
 /**
  * Production Java streaming extractor for Official ARM64 Toolchain archives
- * (.tar.xz, .tar.gz, .tgz, .zip) using Apache Commons Compress + Tukaani XZ.
+ * (.tar.xz, .tar.gz, .tar.bz2, .tgz, .zip) using Apache Commons Compress + Tukaani XZ.
  * Enforces canonical Zip-Slip protection, SHA-256 verification, symlink creation, and chmod +x restoration.
  */
 public final class ArchiveExtractor {
@@ -71,6 +72,11 @@ public final class ArchiveExtractor {
             } else if (name.endsWith(".tar.gz") || name.endsWith(".tgz")) {
                 try (GzipCompressorInputStream gzIn = new GzipCompressorInputStream(fis);
                      TarArchiveInputStream tarIn = new TarArchiveInputStream(gzIn)) {
+                    return extractTar(tarIn, targetDir);
+                }
+            } else if (name.endsWith(".tar.bz2") || name.endsWith(".tbz2")) {
+                try (BZip2CompressorInputStream bzIn = new BZip2CompressorInputStream(fis);
+                     TarArchiveInputStream tarIn = new TarArchiveInputStream(bzIn)) {
                     return extractTar(tarIn, targetDir);
                 }
             } else if (name.endsWith(".zip")) {

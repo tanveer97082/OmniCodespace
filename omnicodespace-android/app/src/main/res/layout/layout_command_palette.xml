@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#000000"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <EditText
+        android:id="@+id/etCommandPaletteSearch"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:background="@drawable/bg_window_unfocused"
+        android:fontFamily="monospace"
+        android:hint="Type a command, file, or symbol…"
+        android:imeOptions="actionSearch"
+        android:inputType="text"
+        android:paddingHorizontal="10dp"
+        android:singleLine="true"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#B3B3B3"
+        android:textSize="13sp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvCommandPaletteResults"
+        android:layout_width="match_parent"
+        android:layout_height="320dp"
+        android:layout_marginTop="6dp"
+        android:background="#000000" />
+</LinearLayout>

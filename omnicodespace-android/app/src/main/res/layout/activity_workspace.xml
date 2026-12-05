@@ -81,6 +81,19 @@
                 android:textColor="@color/omni_pure_white"
                 android:textSize="10sp" />
 
+            <TextView
+                android:id="@+id/btnTopCommandPalette"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="3dp"
+                android:background="@drawable/bg_window_unfocused"
+                android:contentDescription="Open command palette"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="⌕"
+                android:textColor="@color/omni_pure_white"
+                android:textSize="17sp" />
+
             <!-- 5) Undo (↶) & Redo (↷) between Terminal and ⋮ -->
             <TextView
                 android:id="@+id/btnTopUndo"

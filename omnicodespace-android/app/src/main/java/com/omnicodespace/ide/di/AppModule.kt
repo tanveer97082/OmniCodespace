@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.omnicodespace.ide.data.diagnostics.AppDiagnosticsLogger
 import com.omnicodespace.ide.data.git.GitSyncEngine
 import com.omnicodespace.ide.data.local.AiSessionDao
 import com.omnicodespace.ide.data.local.LocalWorkspaceManager
@@ -106,11 +107,32 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient =
+    fun provideOkHttpClient(@ApplicationContext context: Context): OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(120, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                try {
+                    val response = chain.proceed(chain.request())
+                    if (!response.isSuccessful) {
+                        AppDiagnosticsLogger.record(
+                            context,
+                            "NETWORK",
+                            "${chain.request().method} ${chain.request().url.host} returned HTTP ${response.code}."
+                        )
+                    }
+                    response
+                } catch (error: java.io.IOException) {
+                    AppDiagnosticsLogger.record(
+                        context,
+                        "NETWORK",
+                        "${chain.request().method} ${chain.request().url.host} failed (${error.javaClass.simpleName}).",
+                        error
+                    )
+                    throw error
+                }
+            }
             .build()
 
     @Provides

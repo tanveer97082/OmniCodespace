@@ -169,6 +169,40 @@
             android:background="@color/omni_divider_gray" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/editorBreadcrumbBar"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:background="#000000"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <TextView
+            android:id="@+id/tvEditorBreadcrumbPath"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:ellipsize="start"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/tvEditorBreadcrumbSymbol"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical|end"
+            android:maxLines="1"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
+    </LinearLayout>
+
     <!-- Zero-Clutter Native Canvas + Spannable VS Code Editor (Expands Full Height When Bottom Bar Auto-Hides) -->
     <ScrollView
         android:id="@+id/editorVerticalScroll"

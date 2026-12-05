@@ -60,6 +60,8 @@ public final class TerminalSessionManager {
     private final File usrRootDir;
     private final File usrBinDir;
     private final File usrLibDir;
+    private final File rootfsDir;
+    private final File prootBinary;
     private final File tmpDir;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final Map<String, TerminalSession> sessions = Collections.synchronizedMap(new LinkedHashMap<>());
@@ -70,6 +72,8 @@ public final class TerminalSessionManager {
         this.usrRootDir = new File(context.getFilesDir(), "usr");
         this.usrBinDir = new File(usrRootDir, "bin");
         this.usrLibDir = new File(usrRootDir, "lib");
+        this.rootfsDir = new File(usrRootDir, "rootfs");
+        this.prootBinary = new File(usrBinDir, "proot");
         this.tmpDir = new File(usrRootDir, "tmp");
 
         if (!workspaceDir.exists()) workspaceDir.mkdirs();
@@ -105,6 +109,7 @@ public final class TerminalSessionManager {
         File[] sdkDirs = usrRootDir.listFiles();
         if (sdkDirs != null) {
             for (File dir : sdkDirs) {
+                if ("rootfs".equals(dir.getName())) continue;
                 if (dir.isDirectory()) {
                     File nestedBin = new File(dir, "bin");
                     if (nestedBin.exists() && nestedBin.isDirectory()) {
@@ -136,6 +141,7 @@ public final class TerminalSessionManager {
         File[] sdkDirs = usrRootDir.listFiles();
         if (sdkDirs != null) {
             for (File dir : sdkDirs) {
+                if ("rootfs".equals(dir.getName())) continue;
                 if (dir.isDirectory()) {
                     File nestedLib = new File(dir, "lib");
                     if (nestedLib.exists() && nestedLib.isDirectory()) {
@@ -152,14 +158,40 @@ public final class TerminalSessionManager {
             throws IOException {
         String sessionId = UUID.randomUUID().toString().substring(0, 8);
 
-        ProcessBuilder pb = new ProcessBuilder("/system/bin/sh");
+        boolean useProot = prootBinary.isFile()
+                && prootBinary.canExecute()
+                && new File(rootfsDir, "bin/sh").isFile();
+        List<String> shellCommand = new ArrayList<>();
+        if (useProot) {
+            shellCommand.add(prootBinary.getAbsolutePath());
+            Collections.addAll(shellCommand,
+                    "-r", rootfsDir.getAbsolutePath(),
+                    "-b", "/dev",
+                    "-b", "/proc",
+                    "-b", "/sys",
+                    "-b", "/system",
+                    "-b", usrRootDir.getAbsolutePath() + ":" + usrRootDir.getAbsolutePath(),
+                    "-b", workspaceDir.getAbsolutePath() + ":/workspace",
+                    "-w", "/workspace",
+                    "/bin/sh");
+        } else {
+            shellCommand.add("/system/bin/sh");
+        }
+        ProcessBuilder pb = new ProcessBuilder(shellCommand);
         pb.directory(workspaceDir);
         pb.redirectErrorStream(false);
 
         Map<String, String> env = pb.environment();
         env.put("PATH", buildDynamicPath(env.get("PATH")));
-        env.put("LD_LIBRARY_PATH", buildDynamicLdLibraryPath());
-        env.put("HOME", workspaceDir.getAbsolutePath());
+        if (useProot) {
+            env.remove("LD_LIBRARY_PATH");
+            env.put("HOME", "/root");
+            env.put("OMNI_PROOT", prootBinary.getAbsolutePath());
+        } else {
+            env.put("LD_LIBRARY_PATH", buildDynamicLdLibraryPath());
+            env.put("HOME", workspaceDir.getAbsolutePath());
+            env.remove("OMNI_PROOT");
+        }
         env.put("TMPDIR", tmpDir.getAbsolutePath());
         env.put("TERM", "xterm-256color");
         env.put("COLORTERM", "truecolor");

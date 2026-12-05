@@ -98,6 +98,26 @@ class EditorViewModel @Inject constructor(
         }
     }
 
+    fun restoreRecoveredTabs(recoveredTabs: List<RecoveredEditorTab>) {
+        if (recoveredTabs.isEmpty()) return
+        _state.update { current ->
+            val existingPaths = current.tabs.mapTo(mutableSetOf()) { it.filePath }
+            val restored = recoveredTabs.filter { existingPaths.add(it.filePath) }.map { recovered ->
+                EditorTab(
+                    filePath = recovered.filePath,
+                    fileName = recovered.fileName,
+                    content = recovered.content,
+                    isUntitled = recovered.isUntitled,
+                    cursorStart = recovered.cursorStart.coerceIn(0, recovered.content.length),
+                    cursorEnd = recovered.cursorEnd.coerceIn(0, recovered.content.length),
+                    isDirty = true
+                )
+            }
+            val tabs = current.tabs + restored
+            current.copy(tabs = tabs, activeTabIndex = if (restored.isEmpty()) current.activeTabIndex else tabs.lastIndex)
+        }
+    }
+
     fun updateActiveContent(newContent: String) {
         updateContentAtIndex(_state.value.activeTabIndex, newContent)
     }

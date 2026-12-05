@@ -32,12 +32,13 @@ class ToolchainsActivity : AppCompatActivity() {
             onInstallClick = { spec -> viewModel.installToolchain(spec) },
             onUninstallClick = { spec -> viewModel.uninstallToolchain(spec) }
         )
+        ToolchainCatalogControls.attach(findViewById(android.R.id.content), viewModel, adapter)
         rv.layoutManager = LinearLayoutManager(this)
         rv.adapter = adapter
 
         lifecycleScope.launch {
             viewModel.items.collect { list ->
-                adapter.submitList(list)
+                adapter.submitList(viewModel.filterItems(list))
             }
         }
     }

@@ -255,6 +255,11 @@ class FloatingAiWorkerView @JvmOverloads constructor(
         listener?.onSendMessage(activeMode, activeScope, text, reasoningMode)
     }
 
+    fun setPromptAndSubmit(prompt: String) {
+        etPrompt.setText(prompt)
+        submitPrompt()
+    }
+
     fun selectMode(mode: FloatingAiMode) {
         activeMode = mode
         modePills.forEach { (m, tv) ->

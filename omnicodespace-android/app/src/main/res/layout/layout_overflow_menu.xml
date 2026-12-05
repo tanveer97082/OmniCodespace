@@ -73,6 +73,30 @@
             android:textColor="@color/omni_pure_white"
             android:textSize="12sp" />
 
+        <TextView
+            android:id="@+id/menuDiagnostics"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="App Logs &amp; Crash Reports"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuCommandPalette"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Command Palette…  Ctrl+Shift+P"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="12sp" />
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
@@ -265,6 +289,18 @@
             android:text="Git (main) &amp; GitHub Sync"
             android:textColor="@color/omni_pure_white"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/menuSourceControl"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackground"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:text="Git Source Control · Stage / Diff / Commit"
+            android:textColor="@color/omni_pure_white"
+            android:textSize="11sp" />
 
         <TextView
             android:id="@+id/menuWorkspaceMode"
